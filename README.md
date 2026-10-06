@@ -260,6 +260,18 @@ npm run start
   - Registrierung (`/api/auth/register`) limitiert auf IP + E-Mail und antwortet bei Überschreitung mit `429` + `Retry-After`
   - Login (Credentials) limitiert auf IP + E-Mail/IP und verweigert bei Überschreitung weitere Versuche
 
+### Temporärer Prisma-Dependency-Override
+
+Prisma 6.19.3 pinnt `deepmerge-ts` auf die von
+[GHSA-ggr8-5vv4-36mx](https://github.com/advisories/GHSA-ggr8-5vv4-36mx)
+betroffene Version 7.1.5. Ein auf `@prisma/config` begrenzter Override verwendet
+stattdessen 8.0.2: npm liest ihn aus `package.json`, pnpm aus
+`pnpm-workspace.yaml`. Beide Konfigurationen und Lockfiles müssen synchron
+gepflegt werden. Der Prisma-Konfigurationsloader sowie Prisma Client Generate,
+Build und Tests wurden mit dem Override geprüft. Den Override entfernen, sobald
+Prisma selbst eine gepatchte Version verwendet; siehe
+[prisma/orm#30052](https://github.com/prisma/orm/issues/30052).
+
 ---
 
 ## 📄 Lizenz

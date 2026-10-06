@@ -1,0 +1,4 @@
+# Temporary workaround for Prisma's pinned vulnerable deepmerge-ts dependency.
+# Remove once Prisma ships a patched dependency (prisma/orm#30052).
+overrides:
+  '@prisma/config>deepmerge-ts': 8.0.2
