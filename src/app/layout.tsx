@@ -11,6 +11,7 @@ import { SpeedInsights } from '@vercel/speed-insights/next';
 import { SiteFooter } from '@/components/layout/site-footer';
 
 export const metadata: Metadata = {
+  metadataBase: new URL('https://fds.devbrew.dev'),
   title: 'FDS Vertretungsplan – Friedrich-Dessauer-Schule Limburg',
   description:
     'Aktuelle Vertretungen der Friedrich-Dessauer-Schule Limburg: Wähle einen Tag und finde Änderungen für deine Klasse, dein Fach, deinen Raum oder deine Lehrkraft.',

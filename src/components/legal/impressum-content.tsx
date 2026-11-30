@@ -38,8 +38,8 @@ export function ImpressumContent() {
               </p>
               <p className="flex items-center gap-2 text-muted-foreground">
                 <Mail className="h-4 w-4" aria-hidden="true" />
-                <a href="mailto:info@devbrew.dev" className="text-primary hover:underline">
-                  info@devbrew.dev
+                <a href="mailto:malven-02.taktik@icloud.com" className="text-primary hover:underline">
+                  malven-02.taktik@icloud.com
                 </a>
               </p>
             </div>

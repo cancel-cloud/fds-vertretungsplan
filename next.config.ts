@@ -45,21 +45,33 @@ const nextConfig: NextConfig = {
     ];
   },
   async rewrites() {
-    const posthogHost = process.env.NEXT_PUBLIC_POSTHOG_HOST?.trim() || 'https://eu.i.posthog.com';
+    const posthogHost =
+      process.env.NEXT_PUBLIC_POSTHOG_HOST?.trim() ||
+      'https://eu.i.posthog.com';
     const posthogAssetsHost = posthogHost.includes('us.i.posthog.com')
       ? 'https://us-assets.i.posthog.com'
       : 'https://eu-assets.i.posthog.com';
 
-    return [
-      {
-        source: '/x7k9m2/static/:path*',
-        destination: `${posthogAssetsHost}/static/:path*`,
-      },
-      {
-        source: '/x7k9m2/:path*',
-        destination: `${posthogHost}/:path*`,
-      },
-    ];
+    return {
+      beforeFiles: [],
+      afterFiles: [
+        {
+          source: '/x7k9m2/static/:path*',
+          destination: `${posthogAssetsHost}/static/:path*`,
+        },
+        {
+          source: '/x7k9m2/:path*',
+          destination: `${posthogHost}/:path*`,
+        },
+      ],
+      fallback: [
+        {
+          source: '/:path*',
+          has: [{ type: 'header', key: 'x-fds-markdown', value: '1' }],
+          destination: '/agent/not-found',
+        },
+      ],
+    };
   },
   skipTrailingSlashRedirect: true,
 };

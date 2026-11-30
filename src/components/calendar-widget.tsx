@@ -1,6 +1,6 @@
 'use client';
 
-import { type KeyboardEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { type KeyboardEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Info } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { startOfLocalDay, isSameDay } from '@/lib/date-utils';
@@ -173,24 +173,29 @@ export function CalendarWidget({
     return dates;
   }, [canSelectDate, currentMonth, currentYear, selectedDate, today]);
 
-  const futureNoticePosition = useMemo(() => {
-    if (!futureLimitNotice || !normalizedMaxDate) return null;
-    const firstFutureDay = calendarDates.findIndex(
-      ({ date, isWeekend }) => date > normalizedMaxDate && !isWeekend
-    );
-    if (firstFutureDay < 0) return null;
-    let row = Math.floor(firstFutureDay / 7) + 1;
-    let column = firstFutureDay % 7;
-    // Prefer a full future-only row; never cover dates that can still be selected.
-    if (column > 0 && (row < 6 || column > 3)) {
-      row += 1;
-      column = 0;
-    }
-    return {
-      gridColumn: `${column + 1} / 8`,
-      gridRow: `${row} / ${Math.min(row + 2, 8)}`,
+  const noticeId = useId();
+  const noticeRef = useRef<HTMLDivElement>(null);
+  const [noticeHovered, setNoticeHovered] = useState(false);
+  const [noticeFocused, setNoticeFocused] = useState(false);
+  const [noticePinned, setNoticePinned] = useState(false);
+  const [noticeDismissed, setNoticeDismissed] = useState(false);
+  const noticeOpen = !noticeDismissed && (noticeHovered || noticeFocused || noticePinned);
+  const dismissNotice = useCallback(() => {
+    setNoticePinned(false);
+    setNoticeHovered(false);
+    setNoticeDismissed(true);
+  }, []);
+
+  useEffect(() => {
+    if (!noticeOpen) return;
+    const handleOutsidePress = (event: PointerEvent) => {
+      if (event.target instanceof Node && !noticeRef.current?.contains(event.target)) {
+        dismissNotice();
+      }
     };
-  }, [calendarDates, futureLimitNotice, normalizedMaxDate]);
+    document.addEventListener('pointerdown', handleOutsidePress);
+    return () => document.removeEventListener('pointerdown', handleOutsidePress);
+  }, [dismissNotice, noticeOpen]);
 
   const handleDateSelect = (date: Date, direction: 'forward' | 'backward' = 'forward') => {
     if (!canSelectDate(date)) {
@@ -253,7 +258,7 @@ export function CalendarWidget({
     <div
       className={`calendar-widget rounded-2xl border border-[rgb(var(--color-border)/0.2)] bg-[rgb(var(--color-background)/0.7)] p-3 ${className}`}
     >
-      <h3 className="mb-3 text-lg font-medium text-foreground">Datum auswählen</h3>
+      <h2 className="mb-3 text-lg font-medium text-foreground">Datum auswählen</h2>
 
       <div className="overflow-hidden rounded-lg border bg-card">
         <div className="flex items-center justify-between border-b px-3 py-2">
@@ -337,19 +342,60 @@ export function CalendarWidget({
                 </button>
               );
             })}
-            {futureNoticePosition ? (
-              <div
-                role="note"
-                style={futureNoticePosition}
-                className="pointer-events-none z-10 m-0.5 self-center rounded-lg border border-[rgb(var(--color-primary)/0.16)] bg-[rgb(var(--color-surface)/0.92)] p-2.5 text-[11px] leading-relaxed text-[rgb(var(--color-text-secondary))] shadow-[0_2px_12px_rgb(0_0_0/0.025)] backdrop-blur-[2px]"
-              >
-                <Info className="mr-1 inline h-3.5 w-3.5 -translate-y-px text-[rgb(var(--color-primary))]" aria-hidden="true" />
-                {futureLimitNotice}
-              </div>
-            ) : null}
+
           </div>
         </div>
       </div>
+      {futureLimitNotice ? (
+        <div
+          ref={noticeRef}
+          className="relative ml-auto mt-1 w-fit"
+          onPointerEnter={(event) => {
+            if (event.pointerType === 'touch') return;
+            setNoticeHovered(true);
+            setNoticeDismissed(false);
+          }}
+          onPointerLeave={() => setNoticeHovered(false)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && noticeOpen) {
+              event.preventDefault();
+              event.stopPropagation();
+              dismissNotice();
+            }
+          }}
+        >
+          <button
+            type="button"
+            aria-label="Information zur Vorschau"
+            aria-expanded={noticeOpen}
+            aria-describedby={noticeOpen ? noticeId : undefined}
+            className="flex h-11 w-11 items-center justify-center rounded-full text-[rgb(var(--color-text-secondary))] transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onFocus={() => {
+              setNoticeFocused(true);
+              setNoticeDismissed(false);
+            }}
+            onBlur={() => {
+              setNoticeFocused(false);
+              setNoticePinned(false);
+            }}
+            onClick={() => {
+              setNoticePinned(!noticePinned);
+              setNoticeDismissed(noticePinned);
+            }}
+          >
+            <Info className="h-4 w-4" aria-hidden="true" />
+          </button>
+          {noticeOpen ? (
+            <div
+              id={noticeId}
+              role="tooltip"
+              className="absolute bottom-full right-0 z-50 mb-1 w-64 max-w-[calc(100vw-4rem)] rounded-xl border border-[rgb(var(--color-border)/0.3)] bg-[rgb(var(--color-surface))] p-3 text-xs leading-relaxed text-[rgb(var(--color-text-secondary))] shadow-lg"
+            >
+              {futureLimitNotice}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

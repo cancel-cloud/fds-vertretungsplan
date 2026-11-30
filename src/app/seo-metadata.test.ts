@@ -30,6 +30,11 @@ describe('SEO metadata routes', () => {
     expect(homeMetadata.description).toBeTruthy();
   });
 
+  it('provides complete Open Graph metadata with a canonical preview image', () => {
+    expect(homeMetadata.openGraph).toMatchObject({ type: 'website', url: SITE_URL, locale: 'de_DE' });
+    expect(homeMetadata.openGraph?.images).toEqual(expect.arrayContaining([expect.objectContaining({ url: `${SITE_URL}opengraph-image`, width: 1200, height: 630 })]));
+  });
+
   it('allows the public application and advertises the sitemap', () => {
     expect(robots()).toEqual({
       rules: {

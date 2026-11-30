@@ -18,7 +18,7 @@ export function GuestLoginPromoCard({ className, loginHref }: GuestLoginPromoCar
       )}
     >
       <div className="space-y-2">
-        <h3 className="text-lg font-semibold text-[rgb(var(--color-text))]">Mehr mit deinem Account</h3>
+        <h2 className="text-lg font-semibold text-[rgb(var(--color-text))]">Mehr mit deinem Account</h2>
         <p className="text-sm text-[rgb(var(--color-text-secondary))]">
           Melde dich an, um deinen persönlichen Stundenplan zu verwalten und Push-Benachrichtigungen zu erhalten.
         </p>
