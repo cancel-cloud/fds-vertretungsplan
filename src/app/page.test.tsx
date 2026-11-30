@@ -1,8 +1,17 @@
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import HomePage from '@/app/page';
+import { renderToPipeableStream } from 'react-dom/server.node';
+import { PassThrough } from 'node:stream';
+
+vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
+vi.mock('@/lib/server/dashboard-snapshot', () => ({
+  loadDashboardSnapshot: vi.fn().mockResolvedValue(undefined),
+}));
 
 const mocks = vi.hoisted(() => ({
+  dashboardReady: true,
+  dashboardWait: null as Promise<void> | null,
   getCurrentUser: vi.fn(),
   teacherCount: vi.fn(),
   adminCount: vi.fn(),
@@ -48,19 +57,26 @@ vi.mock('@/components/stundenplan/dashboard-client', () => ({
     initialScope: string;
     isAuthenticated: boolean;
     isDemoMode?: boolean;
-  }) => (
-    <div
-      data-testid="dashboard-client"
-      data-scope={initialScope}
-      data-authenticated={String(Boolean(isAuthenticated))}
-      data-demo-mode={String(Boolean(isDemoMode))}
-    />
-  ),
+  }) => {
+    if (!mocks.dashboardReady) throw mocks.dashboardWait;
+    return (
+      <div
+        data-testid="dashboard-client"
+        data-scope={initialScope}
+        data-authenticated={String(Boolean(isAuthenticated))}
+        data-demo-mode={String(Boolean(isDemoMode))}
+      >
+        Initial dashboard rows
+      </div>
+    );
+  },
 }));
 
 describe('HomePage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.dashboardReady = true;
+    mocks.dashboardWait = null;
     mocks.getCurrentUser.mockResolvedValue(null);
     mocks.teacherCount.mockResolvedValue(1);
     mocks.adminCount.mockResolvedValue(1);
@@ -75,9 +91,44 @@ describe('HomePage', () => {
     render(page);
 
     expect(screen.getByTestId('landing-header')).toBeInTheDocument();
-    expect(screen.getByTestId('dashboard-client')).toHaveAttribute('data-scope', 'all');
-    expect(screen.getByTestId('dashboard-client')).toHaveAttribute('data-authenticated', 'false');
-    expect(screen.getByTestId('dashboard-client')).toHaveAttribute('data-demo-mode', 'false');
+    expect(screen.getByTestId('dashboard-client')).toHaveAttribute(
+      'data-scope',
+      'all'
+    );
+    expect(screen.getByTestId('dashboard-client')).toHaveAttribute(
+      'data-authenticated',
+      'false'
+    );
+    expect(screen.getByTestId('dashboard-client')).toHaveAttribute(
+      'data-demo-mode',
+      'false'
+    );
+  });
+
+  it('keeps late-rendered dashboard content inside main without a JavaScript reveal step', async () => {
+    const page = await HomePage({});
+    mocks.dashboardReady = false;
+    mocks.dashboardWait = new Promise<void>((resolve) =>
+      setTimeout(() => {
+        mocks.dashboardReady = true;
+        resolve();
+      }, 5)
+    );
+    const html = await new Promise<string>((resolve, reject) => {
+      const chunks: Buffer[] = [];
+      const output = new PassThrough();
+      output.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+      output.on('end', () => resolve(Buffer.concat(chunks).toString()));
+      const stream = renderToPipeableStream(page, {
+        onShellReady() {
+          stream.pipe(output);
+        },
+        onError: reject,
+      });
+    });
+    const main = html.match(/<main[^>]*>([\s\S]*?)<\/main>/)?.[1];
+    expect(main).toContain('Initial dashboard rows');
+    expect(main).not.toContain('Lade…');
   });
 
   it('keeps guests on public scope even when the root query requests personal', async () => {
@@ -88,14 +139,22 @@ describe('HomePage', () => {
     });
     render(page);
 
-    expect(screen.getByTestId('dashboard-client')).toHaveAttribute('data-scope', 'all');
-    expect(screen.getByTestId('dashboard-client')).toHaveAttribute('data-authenticated', 'false');
+    expect(screen.getByTestId('dashboard-client')).toHaveAttribute(
+      'data-scope',
+      'all'
+    );
+    expect(screen.getByTestId('dashboard-client')).toHaveAttribute(
+      'data-authenticated',
+      'false'
+    );
   });
 
   it('redirects guests to registration before the first admin exists', async () => {
     mocks.adminCount.mockResolvedValue(0);
 
-    await expect(HomePage({})).rejects.toThrow('REDIRECT:/stundenplan/register');
+    await expect(HomePage({})).rejects.toThrow(
+      'REDIRECT:/stundenplan/register'
+    );
     expect(mocks.redirect).toHaveBeenCalledWith('/stundenplan/register');
   });
 
@@ -110,8 +169,14 @@ describe('HomePage', () => {
     const page = await HomePage({});
     render(page);
 
-    expect(screen.getByTestId('dashboard-client')).toHaveAttribute('data-scope', 'personal');
-    expect(screen.getByTestId('dashboard-client')).toHaveAttribute('data-authenticated', 'true');
+    expect(screen.getByTestId('dashboard-client')).toHaveAttribute(
+      'data-scope',
+      'personal'
+    );
+    expect(screen.getByTestId('dashboard-client')).toHaveAttribute(
+      'data-authenticated',
+      'true'
+    );
   });
 
   it('redirects admins without teachers to admin setup', async () => {
@@ -123,7 +188,9 @@ describe('HomePage', () => {
     });
     mocks.teacherCount.mockResolvedValue(0);
 
-    await expect(HomePage({})).rejects.toThrow('REDIRECT:/stundenplan/admin-setup');
+    await expect(HomePage({})).rejects.toThrow(
+      'REDIRECT:/stundenplan/admin-setup'
+    );
     expect(mocks.redirect).toHaveBeenCalledWith('/stundenplan/admin-setup');
   });
 
@@ -135,7 +202,9 @@ describe('HomePage', () => {
       onboardingSkippedAt: null,
     });
 
-    await expect(HomePage({})).rejects.toThrow('REDIRECT:/stundenplan/onboarding');
+    await expect(HomePage({})).rejects.toThrow(
+      'REDIRECT:/stundenplan/onboarding'
+    );
     expect(mocks.redirect).toHaveBeenCalledWith('/stundenplan/onboarding');
   });
 
@@ -154,6 +223,9 @@ describe('HomePage', () => {
     });
     render(page);
 
-    expect(screen.getByTestId('dashboard-client')).toHaveAttribute('data-scope', 'all');
+    expect(screen.getByTestId('dashboard-client')).toHaveAttribute(
+      'data-scope',
+      'all'
+    );
   });
 });

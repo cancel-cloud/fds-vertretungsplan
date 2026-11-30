@@ -253,7 +253,7 @@ export function CalendarWidget({
     <div
       className={`calendar-widget rounded-2xl border border-[rgb(var(--color-border)/0.2)] bg-[rgb(var(--color-background)/0.7)] p-3 ${className}`}
     >
-      <h3 className="mb-3 text-lg font-medium text-foreground">Datum auswählen</h3>
+      <h2 className="mb-3 text-lg font-medium text-foreground">Datum auswählen</h2>
 
       <div className="overflow-hidden rounded-lg border bg-card">
         <div className="flex items-center justify-between border-b px-3 py-2">

@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import type { DashboardSnapshot } from '@/types/dashboard';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { AlertCircle, Calendar, CalendarDays, Loader2 } from 'lucide-react';
@@ -36,6 +37,7 @@ interface DashboardClientProps {
   initialScope: DashboardScope;
   isAuthenticated: boolean;
   isDemoMode?: boolean;
+  initialSnapshot?: DashboardSnapshot;
 }
 
 interface UserData {
@@ -59,7 +61,7 @@ interface TimetableEntryResponse {
   weekMode: WeekMode;
 }
 
-export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = false }: DashboardClientProps) {
+export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = false, initialSnapshot }: DashboardClientProps) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -78,9 +80,9 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
 
   const [scope, setScope] = useState<DashboardScope>(isAuthenticated ? initialScope : 'all');
   const [searchQuery, setSearchQuery] = useState(querySearchParam);
-  const [dateRange, setDateRange] = useState(() => getSubstitutionDateRange());
+  const [dateRange, setDateRange] = useState(() => getSubstitutionDateRange(initialSnapshot ? new Date(`${initialSnapshot.todayKey.slice(0, 4)}-${initialSnapshot.todayKey.slice(4, 6)}-${initialSnapshot.todayKey.slice(6, 8)}T12:00:00Z`) : undefined));
   const [requestedDate, setSelectedDate] = useState<Date>(() =>
-    isDemoMode ? demoAnchorDate : clampSubstitutionDate(queryDate ?? dateRange.today, dateRange)
+    initialSnapshot ? parseDateParam(initialSnapshot.dateKey)! : isDemoMode ? demoAnchorDate : clampSubstitutionDate(queryDate ?? dateRange.today, dateRange)
   );
   const selectedDate = useMemo(
     () => isDemoMode ? requestedDate : clampSubstitutionDate(requestedDate, dateRange),
@@ -102,18 +104,19 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
       document.removeEventListener('visibilitychange', refresh);
     };
   }, [isDemoMode]);
-  const [entries, setEntries] = useState<TimetableMatchEntry[]>([]);
-  const [user, setUser] = useState<UserData | null>(null);
-  const [loadingTimetable, setLoadingTimetable] = useState(initialScope === 'personal' && isAuthenticated);
-  const [timetableError, setTimetableError] = useState<string | null>(null);
+  const skipInitialTimetableLoad = useRef(Boolean(initialSnapshot && initialScope === 'personal' && !initialSnapshot.timetableError));
+  const [entries, setEntries] = useState<TimetableMatchEntry[]>(initialSnapshot?.entries ?? []);
+  const [user, setUser] = useState<UserData | null>(initialSnapshot?.user ?? null);
+  const [loadingTimetable, setLoadingTimetable] = useState(!initialSnapshot && initialScope === 'personal' && isAuthenticated);
+  const [timetableError, setTimetableError] = useState<string | null>(initialSnapshot?.timetableError ?? null);
   const [isCalendarDialogOpen, setIsCalendarDialogOpen] = useState(false);
   const [isInitialDateResolved, setIsInitialDateResolved] = useState(
-    () => !(initialScope === 'personal' && isAuthenticated && fromPush && !queryDate)
+    () => Boolean(initialSnapshot) || !(initialScope === 'personal' && isAuthenticated && fromPush && !queryDate)
   );
   const searchQueryRef = useRef(querySearchParam);
   const pendingSearchQueryRef = useRef<string | null>(null);
 
-  const { substitutions, isLoading, error, metaResponse, resolvedDateKey, refetch } = useSubstitutions(selectedDate);
+  const { substitutions, isLoading, error, metaResponse, resolvedDateKey, lastUpdate, isStale, fetchedAt, refetch } = useSubstitutions(selectedDate, initialSnapshot?.substitutions);
 
   const guestSafeSearchParamsString = useMemo(() => {
     const params = new URLSearchParams(searchParamsString);
@@ -163,7 +166,7 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
   useEffect(() => () => clearTimeout(searchUrlTimeoutRef.current), []);
 
   useEffect(() => {
-    const fallbackDate = isDemoMode ? demoAnchorDate : dateRange.today;
+    const fallbackDate = isDemoMode ? demoAnchorDate : fromPush && initialSnapshot ? parseDateParam(initialSnapshot.dateKey)! : dateRange.today;
     const normalizedQueryDate = normalizeToSchoolDay(queryDate ?? fallbackDate, 1);
     const nextDate = isDemoMode ? clampToDemoDate(normalizedQueryDate) : clampSubstitutionDate(normalizedQueryDate, dateRange);
     setSelectedDate((previous) => {
@@ -173,7 +176,7 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
       }
       return nextDate;
     });
-  }, [dateRange, demoAnchorDate, isDemoMode, queryDate]);
+  }, [dateRange, demoAnchorDate, fromPush, initialSnapshot, isDemoMode, queryDate]);
 
   useEffect(() => {
     if (isDemoMode || !queryDateParam) return;
@@ -271,6 +274,11 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
       setEntries([]);
       setTimetableError(null);
       setLoadingTimetable(false);
+      return;
+    }
+
+    if (skipInitialTimetableLoad.current) {
+      skipInitialTimetableLoad.current = false;
       return;
     }
 
@@ -651,6 +659,12 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
                       </p>
                     </div>
                   </div>
+                  {!isCountLoading && !error && fetchedAt ? (
+                    <p className="mt-2 text-xs text-[rgb(var(--color-text-secondary))]">
+                      Datenstand: {lastUpdate || 'von der Quelle nicht angegeben'}.
+                      {isStale ? ' Achtung: Zwischengespeicherte Daten; die Quelle ist aktuell nicht erreichbar.' : ''}
+                    </p>
+                  ) : null}
                 </div>
 
                 {error ? (

@@ -4,6 +4,7 @@ import {
   SubstitutionApiResponse,
   SubstitutionApiMetaResponse,
 } from '@/types';
+import type { SubstitutionSnapshot } from '@/types/dashboard';
 import { processApiResponse } from '@/lib/data-processing';
 import { formatDateForApi } from '@/lib/utils';
 import { getDeviceId } from '@/lib/analytics/device-id';
@@ -16,10 +17,22 @@ interface UseSubstitutionsResult {
   error: string | null;
   metaResponse: SubstitutionApiMetaResponse | null;
   resolvedDateKey: string | null;
+  lastUpdate: string | null;
+  isStale: boolean;
+  fetchedAt: string | null;
   refetch: () => void;
 }
 
-const cache = new Map<string, { data: ProcessedSubstitution[]; timestamp: number }>();
+const cache = new Map<
+  string,
+  {
+    data: ProcessedSubstitution[];
+    timestamp: number;
+    lastUpdate: string | null;
+    isStale: boolean;
+    fetchedAt: string;
+  }
+>();
 const CACHE_DURATION = 5 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 50;
 
@@ -30,7 +43,9 @@ const pruneCache = () => {
     return;
   }
 
-  const entries = [...cache.entries()].sort((a, b) => a[1].timestamp - b[1].timestamp);
+  const entries = [...cache.entries()].sort(
+    (a, b) => a[1].timestamp - b[1].timestamp
+  );
   const overflow = cache.size - MAX_CACHE_ENTRIES;
 
   for (let index = 0; index < overflow; index += 1) {
@@ -38,12 +53,35 @@ const pruneCache = () => {
   }
 };
 
-export function useSubstitutions(selectedDate: Date): UseSubstitutionsResult {
-  const [substitutions, setSubstitutions] = useState<ProcessedSubstitution[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [metaResponse, setMetaResponse] = useState<SubstitutionApiMetaResponse | null>(null);
-  const [resolvedDateKey, setResolvedDateKey] = useState<string | null>(null);
+export function useSubstitutions(
+  selectedDate: Date,
+  initial?: SubstitutionSnapshot
+): UseSubstitutionsResult {
+  const selectedDateKey = getCacheKey(selectedDate);
+  const seed = initial?.dateKey === selectedDateKey ? initial : undefined;
+  const skipInitialFetch = useRef(Boolean(seed));
+  const [substitutions, setSubstitutions] = useState<ProcessedSubstitution[]>(
+    () =>
+      seed?.data?.type === 'substitution'
+        ? processApiResponse(seed.data.rows)
+        : []
+  );
+  const [isLoading, setIsLoading] = useState(!seed);
+  const [error, setError] = useState<string | null>(seed?.error ?? null);
+  const [metaResponse, setMetaResponse] =
+    useState<SubstitutionApiMetaResponse | null>(
+      seed?.data?.type === 'meta' ? seed.data : null
+    );
+  const [resolvedDateKey, setResolvedDateKey] = useState<string | null>(
+    seed?.dateKey ?? null
+  );
+  const [lastUpdate, setLastUpdate] = useState<string | null>(
+    seed?.data?.type === 'substitution' ? (seed.data.lastUpdate ?? null) : null
+  );
+  const [isStale, setIsStale] = useState(seed?.isStale ?? false);
+  const [fetchedAt, setFetchedAt] = useState<string | null>(
+    seed?.fetchedAt ?? null
+  );
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const buildErrorMessage = useCallback(async (response: Response) => {
@@ -58,7 +96,10 @@ export function useSubstitutions(selectedDate: Date): UseSubstitutionsResult {
       const contentType = response.headers.get('content-type') || '';
       if (contentType.includes('application/json')) {
         try {
-          const data = JSON.parse(text) as { error?: unknown; message?: unknown };
+          const data = JSON.parse(text) as {
+            error?: unknown;
+            message?: unknown;
+          };
           if (typeof data.error === 'string' && data.error.trim()) {
             return data.error.trim();
           }
@@ -77,12 +118,15 @@ export function useSubstitutions(selectedDate: Date): UseSubstitutionsResult {
   }, []);
 
   const fetchSubstitutions = useCallback(async () => {
-    const cacheKey = getCacheKey(selectedDate);
+    const cacheKey = selectedDateKey;
     const start = Date.now();
 
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < CACHE_DURATION) {
       setSubstitutions(cached.data);
+      setLastUpdate(cached.lastUpdate);
+      setIsStale(cached.isStale);
+      setFetchedAt(cached.fetchedAt);
       setIsLoading(false);
       setError(null);
       setMetaResponse(null);
@@ -102,8 +146,10 @@ export function useSubstitutions(selectedDate: Date): UseSubstitutionsResult {
     setIsLoading(true);
     setError(null);
     setMetaResponse(null);
+    setLastUpdate(null);
+    setIsStale(false);
 
-    const dateString = formatDateForApi(selectedDate);
+    const dateString = selectedDateKey;
 
     captureClientEvent(ANALYTICS_EVENTS.SUBSTITUTIONS_FETCH_STARTED, {
       date: dateString,
@@ -123,6 +169,14 @@ export function useSubstitutions(selectedDate: Date): UseSubstitutionsResult {
       }
 
       const data: SubstitutionApiResponse = await response.json();
+      if (String(data.date) !== dateString)
+        throw new Error(
+          'Die gelieferten Vertretungsdaten gehören zu einem anderen Datum.'
+        );
+      const receivedAt = new Date().toISOString();
+      const stale = response.headers.get('X-Data-Source') === 'stale-cache';
+      setFetchedAt(receivedAt);
+      setIsStale(stale);
 
       if (data.type === 'meta') {
         setSubstitutions([]);
@@ -136,7 +190,15 @@ export function useSubstitutions(selectedDate: Date): UseSubstitutionsResult {
       }
 
       const processed = processApiResponse(data.rows);
-      cache.set(cacheKey, { data: processed, timestamp: Date.now() });
+      const updated = data.lastUpdate ?? null;
+      setLastUpdate(updated);
+      cache.set(cacheKey, {
+        data: processed,
+        timestamp: Date.now(),
+        lastUpdate: updated,
+        isStale: stale,
+        fetchedAt: receivedAt,
+      });
       pruneCache();
 
       setSubstitutions(processed);
@@ -176,15 +238,19 @@ export function useSubstitutions(selectedDate: Date): UseSubstitutionsResult {
         setIsLoading(false);
       }
     }
-  }, [selectedDate, buildErrorMessage]);
+  }, [selectedDateKey, buildErrorMessage]);
 
   const refetch = useCallback(() => {
-    const cacheKey = getCacheKey(selectedDate);
+    const cacheKey = selectedDateKey;
     cache.delete(cacheKey);
     fetchSubstitutions();
-  }, [selectedDate, fetchSubstitutions]);
+  }, [selectedDateKey, fetchSubstitutions]);
 
   useEffect(() => {
+    if (skipInitialFetch.current) {
+      skipInitialFetch.current = false;
+      return;
+    }
     fetchSubstitutions();
 
     return () => {
@@ -198,6 +264,9 @@ export function useSubstitutions(selectedDate: Date): UseSubstitutionsResult {
     error,
     metaResponse,
     resolvedDateKey,
+    lastUpdate,
+    isStale,
+    fetchedAt,
     refetch,
   };
 }

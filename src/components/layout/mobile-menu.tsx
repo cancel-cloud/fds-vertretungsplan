@@ -58,7 +58,7 @@ export function MobileMenu({ isOpen, onClose, id, children }: MobileMenuProps) {
       >
         {/* Mobile menu header */}
         <div className="flex items-center justify-between border-b border-[rgb(var(--color-border)/0.3)] pb-4 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-[max(1rem,env(safe-area-inset-top))]">
-          <h3 className="text-lg font-medium text-[rgb(var(--color-text))]">Menü</h3>
+          <p className="text-lg font-medium text-[rgb(var(--color-text))]">Menü</p>
           <Button
             variant="ghost"
             size="icon"
