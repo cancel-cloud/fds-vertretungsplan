@@ -1,7 +1,7 @@
 'use client';
 
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Info } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { startOfLocalDay, isSameDay } from '@/lib/date-utils';
 
@@ -22,6 +22,7 @@ interface CalendarWidgetProps {
   minDate?: Date;
   maxDate?: Date;
   isDateSelectable?: (date: Date) => boolean;
+  futureLimitNotice?: string;
 }
 
 const MONTH_NAMES = [
@@ -72,6 +73,7 @@ export function CalendarWidget({
   minDate,
   maxDate,
   isDateSelectable,
+  futureLimitNotice,
 }: CalendarWidgetProps) {
   const [viewDate, setViewDate] = useState(() => new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1));
   const [monthMotionDirection, setMonthMotionDirection] = useState<'prev' | 'next'>('next');
@@ -170,6 +172,25 @@ export function CalendarWidget({
 
     return dates;
   }, [canSelectDate, currentMonth, currentYear, selectedDate, today]);
+
+  const futureNoticePosition = useMemo(() => {
+    if (!futureLimitNotice || !normalizedMaxDate) return null;
+    const firstFutureDay = calendarDates.findIndex(
+      ({ date, isWeekend }) => date > normalizedMaxDate && !isWeekend
+    );
+    if (firstFutureDay < 0) return null;
+    let row = Math.floor(firstFutureDay / 7) + 1;
+    let column = firstFutureDay % 7;
+    // Prefer a full future-only row; never cover dates that can still be selected.
+    if (column > 0 && (row < 6 || column > 3)) {
+      row += 1;
+      column = 0;
+    }
+    return {
+      gridColumn: `${column + 1} / 8`,
+      gridRow: `${row} / ${Math.min(row + 2, 8)}`,
+    };
+  }, [calendarDates, futureLimitNotice, normalizedMaxDate]);
 
   const handleDateSelect = (date: Date, direction: 'forward' | 'backward' = 'forward') => {
     if (!canSelectDate(date)) {
@@ -284,13 +305,14 @@ export function CalendarWidget({
                 : ''
             }`}
           >
-            {calendarDates.map((calendarDate) => {
+            {calendarDates.map((calendarDate, index) => {
               const id = toDateId(calendarDate.date);
               return (
                 <button
                   key={id}
                   type="button"
                   role="gridcell"
+                  style={{ gridColumn: index % 7 + 1, gridRow: Math.floor(index / 7) + 1 }}
                   aria-selected={calendarDate.isSelected}
                   aria-current={calendarDate.isToday ? 'date' : undefined}
                   aria-disabled={!calendarDate.isSelectable}
@@ -298,7 +320,7 @@ export function CalendarWidget({
                   onClick={() => handleDateSelect(calendarDate.date)}
                   onKeyDown={(event) => handleDayKeyDown(event, calendarDate.date)}
                   className={[
-                    'motion-safe-base m-0.5 flex items-center justify-center rounded-md p-2 text-sm',
+                    'motion-safe-base m-0.5 flex self-start items-center justify-center rounded-md p-2 text-sm',
                     'focus-visible:ring-ring/60 focus-visible:ring-2 focus-visible:outline-none',
                     calendarDate.isOtherMonth && !calendarDate.isSelectable
                       ? 'text-muted-foreground opacity-60'
@@ -315,6 +337,16 @@ export function CalendarWidget({
                 </button>
               );
             })}
+            {futureNoticePosition ? (
+              <div
+                role="note"
+                style={futureNoticePosition}
+                className="pointer-events-none z-10 m-0.5 self-center rounded-lg border border-[rgb(var(--color-primary)/0.16)] bg-[rgb(var(--color-surface)/0.92)] p-2.5 text-[11px] leading-relaxed text-[rgb(var(--color-text-secondary))] shadow-[0_2px_12px_rgb(0_0_0/0.025)] backdrop-blur-[2px]"
+              >
+                <Info className="mr-1 inline h-3.5 w-3.5 -translate-y-px text-[rgb(var(--color-primary))]" aria-hidden="true" />
+                {futureLimitNotice}
+              </div>
+            ) : null}
           </div>
         </div>
       </div>

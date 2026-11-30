@@ -30,6 +30,8 @@ import {
   isDemoDateAllowed,
 } from '@/lib/demo-config';
 
+const FUTURE_LIMIT_NOTICE = 'Auf Wunsch der Lehrkräfte ist die Vorschau auf die nächsten zwei Schultage begrenzt.';
+
 interface DashboardClientProps {
   initialScope: DashboardScope;
   isAuthenticated: boolean;
@@ -511,6 +513,7 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
                 minDate={isDemoMode ? demoMinDate : dateRange.minDate}
                 maxDate={isDemoMode ? demoMaxDate : dateRange.maxDate}
                 isDateSelectable={isDemoMode ? isDemoDateAllowed : undefined}
+                futureLimitNotice={isDemoMode ? undefined : FUTURE_LIMIT_NOTICE}
               />
             ) : null}
             {isPersonalScope && user ? <ApplePushPromoCard initialPushEnabled={user.notificationsEnabled} /> : null}
@@ -764,6 +767,7 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
               minDate={isDemoMode ? demoMinDate : dateRange.minDate}
               maxDate={isDemoMode ? demoMaxDate : dateRange.maxDate}
               isDateSelectable={isDemoMode ? isDemoDateAllowed : undefined}
+              futureLimitNotice={isDemoMode ? undefined : FUTURE_LIMIT_NOTICE}
             />
           ) : null}
         </DialogContent>
