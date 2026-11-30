@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { AlertCircle, Calendar, CalendarDays, Loader2 } from 'lucide-react';
+import { clampSubstitutionDate, getSubstitutionDateRange, isSubstitutionDateAllowed } from '@/lib/substitution-date-range';
 import { formatDateForApi } from '@/lib/utils';
 import { addSchoolDays, formatChipDate, formatLongDate, isSameDay, normalizeToSchoolDay, parseDateParam, startOfLocalDay } from '@/lib/date-utils';
 import { useSubstitutions } from '@/hooks/use-substitutions';
@@ -75,9 +76,30 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
 
   const [scope, setScope] = useState<DashboardScope>(isAuthenticated ? initialScope : 'all');
   const [searchQuery, setSearchQuery] = useState(querySearchParam);
-  const [selectedDate, setSelectedDate] = useState<Date>(() =>
-    isDemoMode ? demoAnchorDate : normalizeToSchoolDay(queryDate ?? new Date(), 1)
+  const [dateRange, setDateRange] = useState(() => getSubstitutionDateRange());
+  const [requestedDate, setSelectedDate] = useState<Date>(() =>
+    isDemoMode ? demoAnchorDate : clampSubstitutionDate(queryDate ?? dateRange.today, dateRange)
   );
+  const selectedDate = useMemo(
+    () => isDemoMode ? requestedDate : clampSubstitutionDate(requestedDate, dateRange),
+    [dateRange, isDemoMode, requestedDate]
+  );
+
+  useEffect(() => {
+    if (isDemoMode) return;
+    const refresh = () => {
+      const next = getSubstitutionDateRange();
+      setDateRange((previous) => isSameDay(previous.today, next.today) ? previous : next);
+    };
+    const interval = window.setInterval(refresh, 30_000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [isDemoMode]);
   const [entries, setEntries] = useState<TimetableMatchEntry[]>([]);
   const [user, setUser] = useState<UserData | null>(null);
   const [loadingTimetable, setLoadingTimetable] = useState(initialScope === 'personal' && isAuthenticated);
@@ -139,9 +161,9 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
   useEffect(() => () => clearTimeout(searchUrlTimeoutRef.current), []);
 
   useEffect(() => {
-    const fallbackDate = isDemoMode ? demoAnchorDate : new Date();
+    const fallbackDate = isDemoMode ? demoAnchorDate : dateRange.today;
     const normalizedQueryDate = normalizeToSchoolDay(queryDate ?? fallbackDate, 1);
-    const nextDate = isDemoMode ? clampToDemoDate(normalizedQueryDate) : normalizedQueryDate;
+    const nextDate = isDemoMode ? clampToDemoDate(normalizedQueryDate) : clampSubstitutionDate(normalizedQueryDate, dateRange);
     setSelectedDate((previous) => {
       const normalizedPrevious = startOfLocalDay(previous);
       if (normalizedPrevious.getTime() === nextDate.getTime()) {
@@ -149,7 +171,18 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
       }
       return nextDate;
     });
-  }, [demoAnchorDate, isDemoMode, queryDate]);
+  }, [dateRange, demoAnchorDate, isDemoMode, queryDate]);
+
+  useEffect(() => {
+    if (isDemoMode || !queryDateParam) return;
+    const allowedDate = clampSubstitutionDate(queryDate ?? dateRange.today, dateRange);
+    const desiredDate = formatDateForApi(allowedDate);
+    if (queryDateParam === desiredDate) return;
+    const params = new URLSearchParams(guestSafeSearchParamsString);
+    params.delete('fromPush');
+    params.set('date', desiredDate);
+    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+  }, [dateRange, guestSafeSearchParamsString, isDemoMode, pathname, queryDate, queryDateParam, router]);
 
   useEffect(() => {
     if (!isDemoMode) {
@@ -204,7 +237,7 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
         if (typeof data.targetDate === 'number') {
           const target = parseDateParam(String(data.targetDate));
           if (target) {
-            const normalized = normalizeToSchoolDay(target, 1);
+            const normalized = clampSubstitutionDate(target, dateRange);
             setSelectedDate(normalized);
             params.set('date', formatDateForApi(normalized));
             setIsInitialDateResolved(true);
@@ -228,7 +261,7 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
     return () => {
       active = false;
     };
-  }, [fromPush, isAuthenticated, isDemoMode, isPersonalScope, pathname, queryDate, router, searchParamsString]);
+  }, [dateRange, fromPush, isAuthenticated, isDemoMode, isPersonalScope, pathname, queryDate, router, searchParamsString]);
 
   useEffect(() => {
     if (!isPersonalScope || !isAuthenticated) {
@@ -341,7 +374,7 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
 
   const setDate = (date: Date, targetScope = scope) => {
     const normalizedInput = normalizeToSchoolDay(date, 1);
-    const normalized = isDemoMode ? clampToDemoDate(normalizedInput) : normalizedInput;
+    const normalized = isDemoMode ? clampToDemoDate(normalizedInput) : clampSubstitutionDate(normalizedInput, dateRange);
     if (isDemoMode && !isDemoDateAllowed(normalized)) {
       return;
     }
@@ -379,14 +412,16 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
   };
 
   const schoolToday = useMemo(
-    () => (isDemoMode ? demoAnchorDate : normalizeToSchoolDay(new Date(), 1)),
-    [demoAnchorDate, isDemoMode]
+    () => (isDemoMode ? demoAnchorDate : normalizeToSchoolDay(dateRange.today, 1)),
+    [dateRange, demoAnchorDate, isDemoMode]
   );
   const schoolTomorrow = useMemo(() => addSchoolDays(schoolToday, 1), [schoolToday]);
   const schoolAfterTomorrow = useMemo(() => addSchoolDays(schoolToday, 2), [schoolToday]);
   const quickDateStrip = useMemo(
-    () => [schoolToday, schoolTomorrow, schoolAfterTomorrow],
-    [schoolToday, schoolTomorrow, schoolAfterTomorrow]
+    () => [schoolToday, schoolTomorrow, schoolAfterTomorrow].filter((date) =>
+      isDemoMode || isSubstitutionDateAllowed(date, dateRange)
+    ),
+    [dateRange, isDemoMode, schoolToday, schoolTomorrow, schoolAfterTomorrow]
   );
   const formattedSelectedDate = formatLongDate(selectedDate);
   const selectedDateKey = formatDateForApi(selectedDate);
@@ -473,8 +508,8 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
               <CalendarWidget
                 selectedDate={selectedDate}
                 onDateSelect={setDate}
-                minDate={isDemoMode ? demoMinDate : undefined}
-                maxDate={isDemoMode ? demoMaxDate : undefined}
+                minDate={isDemoMode ? demoMinDate : dateRange.minDate}
+                maxDate={isDemoMode ? demoMaxDate : dateRange.maxDate}
                 isDateSelectable={isDemoMode ? isDemoDateAllowed : undefined}
               />
             ) : null}
@@ -726,8 +761,8 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
                 setIsCalendarDialogOpen(false);
               }}
               className="w-full"
-              minDate={isDemoMode ? demoMinDate : undefined}
-              maxDate={isDemoMode ? demoMaxDate : undefined}
+              minDate={isDemoMode ? demoMinDate : dateRange.minDate}
+              maxDate={isDemoMode ? demoMaxDate : dateRange.maxDate}
               isDateSelectable={isDemoMode ? isDemoDateAllowed : undefined}
             />
           ) : null}

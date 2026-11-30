@@ -47,6 +47,15 @@ describe('UserSettingsPanel current-device push control', () => {
     mocks.removePushDeviceRegistrationMock.mockResolvedValue(undefined);
   });
 
+  it('caps a legacy five-day preference and only offers one or two days', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => createJsonResponse({
+      user: { ...meUser, notificationLookaheadSchoolDays: 5 },
+    })));
+    render(<UserSettingsPanel />);
+    await waitFor(() => expect(screen.getByRole('combobox')).toHaveValue('2'));
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['1', '2']);
+  });
+
   it('shows "Aktiv (dieses Gerät)" when current endpoint is already registered', async () => {
     mocks.getExistingPushEndpointMock.mockResolvedValue('https://push.example/current');
 

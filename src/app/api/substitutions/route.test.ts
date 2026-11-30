@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 vi.mock('@/lib/analytics/posthog-server', () => ({
@@ -18,6 +18,8 @@ const originalEnv = { ...process.env };
 
 describe('api/substitutions route', () => {
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2025-02-10T12:00:00Z'));
     vi.resetModules();
     vi.clearAllMocks();
     process.env = { ...originalEnv };
@@ -25,6 +27,41 @@ describe('api/substitutions route', () => {
     delete process.env.UNTIS_SCHOOL;
     delete process.env.APP_MODE;
     getStoredDemoDatasetMock.mockResolvedValue(null);
+  });
+
+  afterEach(() => vi.useRealTimers());
+
+  it.each(['20250205', '20250213', '20250209', '20250231', '20251301'])('rejects disallowed date %s before fetching', async (date) => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const { GET } = await import('@/app/api/substitutions/route');
+    const response = await GET(new NextRequest(`http://localhost/api/substitutions?date=${date}`));
+    expect(response.status).toBe(400);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('checks offset requests against the same date window', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const { GET } = await import('@/app/api/substitutions/route');
+    const response = await GET(new NextRequest('http://localhost/api/substitutions?dateOffset=3'));
+    expect(response.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not serve a formerly allowed cached day after Berlin midnight', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ payload: { rows: [] } }), { headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { GET } = await import('@/app/api/substitutions/route');
+    vi.setSystemTime(new Date('2025-02-10T22:59:50Z'));
+    const req = new NextRequest('http://localhost/api/substitutions?date=20250206');
+    const first = await GET(req);
+    expect(first.status).toBe(200);
+    expect(first.headers.get('Cache-Control')).toBe('no-store');
+    vi.setSystemTime(new Date('2025-02-10T23:00:01Z'));
+    expect((await GET(req)).status).toBe(400);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('validates UNTIS_BASE_URL domain and protocol', async () => {

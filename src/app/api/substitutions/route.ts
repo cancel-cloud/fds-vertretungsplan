@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { parseDateParam } from '@/lib/date-utils';
+import { isSubstitutionDateAllowed } from '@/lib/substitution-date-range';
 import {
   SubstitutionApiResponse,
   WebUntisResponse,
@@ -218,6 +220,14 @@ export async function GET(req: NextRequest) {
       });
     }
 
+    const requestedDate = parseDateParam(String(numeric));
+    if (!requestedDate || !isSubstitutionDateAllowed(requestedDate)) {
+      return NextResponse.json(
+        { error: 'Vertretungen sind nur für die zwei vergangenen und die zwei nächsten Schultage verfügbar (Montag bis Freitag).' },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+
     const schoolName = resolveSchoolName();
     const baseUrl = resolveBaseUrl(schoolName);
     const substitutionUrl = buildSubstitutionUrl(baseUrl, schoolName);
@@ -232,7 +242,7 @@ export async function GET(req: NextRequest) {
 
       return NextResponse.json(cached.data, {
         headers: {
-          'Cache-Control': cacheControlHeader,
+          'Cache-Control': 'no-store',
         },
       });
     }
@@ -249,7 +259,7 @@ export async function GET(req: NextRequest) {
 
         return NextResponse.json(staleCached.data, {
           headers: {
-            'Cache-Control': 'public, max-age=0, s-maxage=0, stale-while-revalidate=60',
+            'Cache-Control': 'no-store',
             'X-Data-Source': 'stale-cache',
           },
         });
@@ -278,7 +288,7 @@ export async function GET(req: NextRequest) {
 
       return NextResponse.json(responsePayload, {
         headers: {
-          'Cache-Control': cacheControlHeader,
+          'Cache-Control': 'no-store',
         },
       });
     }
@@ -304,7 +314,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json(responsePayload, {
       headers: {
-        'Cache-Control': cacheControlHeader,
+        'Cache-Control': 'no-store',
       },
     });
   } catch (error) {

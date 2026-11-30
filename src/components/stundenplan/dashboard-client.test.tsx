@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { formatDateForApi } from '@/lib/utils';
 import { DashboardClient } from '@/components/stundenplan/dashboard-client';
 
 const mocks = vi.hoisted(() => ({
@@ -10,6 +11,8 @@ const mocks = vi.hoisted(() => ({
     replace: vi.fn(),
   },
   captureMock: vi.fn(),
+  substitutionsMock: vi.fn(),
+  calendarMock: vi.fn(),
   eligibleMock: vi.fn(() => true),
   standaloneMock: vi.fn(() => false),
   dismissedMock: vi.fn(() => false),
@@ -27,14 +30,17 @@ vi.mock('next/navigation', () => ({
 }));
 
 vi.mock('@/hooks/use-substitutions', () => ({
-  useSubstitutions: () => ({
-    substitutions: [],
-    isLoading: false,
-    error: null,
-    metaResponse: null,
-    resolvedDateKey: '20260216',
-    refetch: vi.fn(),
-  }),
+  useSubstitutions: (date: Date) => {
+    mocks.substitutionsMock(date);
+    return {
+      substitutions: [],
+      isLoading: false,
+      error: null,
+      metaResponse: null,
+      resolvedDateKey: '20260216',
+      refetch: vi.fn(),
+    };
+  },
 }));
 
 vi.mock('@/hooks/use-substitution-polling', () => ({
@@ -42,14 +48,18 @@ vi.mock('@/hooks/use-substitution-polling', () => ({
 }));
 
 vi.mock('@/components/calendar-widget', () => ({
-  CalendarWidget: ({ onDateSelect }: { onDateSelect: (date: Date) => void }) => (
-    <div>
-      <p>Kalender-Widget</p>
-      <button type="button" onClick={() => onDateSelect(new Date(2026, 1, 17))}>
-        Datum im Kalender wählen
-      </button>
-    </div>
-  ),
+  CalendarWidget: (props: { onDateSelect: (date: Date) => void; minDate?: Date; maxDate?: Date }) => {
+    mocks.calendarMock(props);
+    const { onDateSelect } = props;
+    return (
+      <div>
+        <p>Kalender-Widget</p>
+        <button type="button" onClick={() => onDateSelect(new Date(2026, 1, 17))}>
+          Datum im Kalender wählen
+        </button>
+      </div>
+    );
+  },
 }));
 
 vi.mock('@/providers/posthog-provider', () => ({
@@ -81,6 +91,8 @@ const createJsonResponse = (body: unknown, status = 200): Response =>
 
 describe('DashboardClient Apple push promo integration', () => {
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-02-16T12:00:00Z'));
     vi.clearAllMocks();
     mocks.router.push = mocks.routerPush;
     mocks.router.replace = mocks.routerReplace;
@@ -89,6 +101,58 @@ describe('DashboardClient Apple push promo integration', () => {
     mocks.dismissedMock.mockReturnValue(false);
     mocks.pathname = '/stundenplan/dashboard';
     mocks.searchParams = new URLSearchParams();
+  });
+
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ['20260223', new Date(2026, 1, 18)],
+    ['20260201', new Date(2026, 1, 12)],
+  ])('clamps a direct date link %s before loading substitutions', (date, expected) => {
+    mocks.searchParams = new URLSearchParams(`date=${date}`);
+    render(<DashboardClient initialScope="all" isAuthenticated={false} />);
+    expect(mocks.substitutionsMock.mock.calls.every(([selected]) => selected.getTime() === expected.getTime())).toBe(true);
+    expect(mocks.routerReplace).toHaveBeenCalledWith(expect.stringContaining(`date=${formatDateForApi(expected)}`), { scroll: false });
+  });
+
+  it('supplies the same date limits to desktop and dialog calendars', () => {
+    render(<DashboardClient initialScope="all" isAuthenticated={false} />);
+    fireEvent.click(screen.getByRole('button', { name: /ausgewähltes datum/i }));
+    expect(mocks.calendarMock.mock.calls.length).toBeGreaterThan(1);
+    for (const [props] of mocks.calendarMock.mock.calls) {
+      expect(props.minDate).toEqual(new Date(2026, 1, 12));
+      expect(props.maxDate).toEqual(new Date(2026, 1, 18));
+    }
+  });
+
+  it('offers Monday and Tuesday on a weekend without offering Wednesday', () => {
+    vi.setSystemTime(new Date('2026-02-14T12:00:00Z'));
+    render(<DashboardClient initialScope="all" isAuthenticated={false} />);
+    expect(screen.getByRole('button', { name: /Mo.*16\.02/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Di.*17\.02/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Mi.*18\.02/ })).not.toBeInTheDocument();
+  });
+
+  it('refreshes an open tab after Berlin midnight and stops loading the expired past day', () => {
+    vi.setSystemTime(new Date('2026-02-16T22:59:00Z'));
+    mocks.searchParams = new URLSearchParams('date=20260212');
+    render(<DashboardClient initialScope="all" isAuthenticated={false} />);
+    expect(mocks.substitutionsMock).toHaveBeenLastCalledWith(new Date(2026, 1, 12));
+    vi.setSystemTime(new Date('2026-02-16T23:01:00Z'));
+    fireEvent.focus(window);
+    expect(mocks.substitutionsMock).toHaveBeenLastCalledWith(new Date(2026, 1, 13));
+    expect(mocks.calendarMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      minDate: new Date(2026, 1, 13),
+      maxDate: new Date(2026, 1, 19),
+    }));
+  });
+
+  it('preserves the fixed demo range', () => {
+    render(<DashboardClient initialScope="all" isAuthenticated={false} isDemoMode />);
+    expect(mocks.calendarMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      minDate: new Date(2026, 1, 9),
+      maxDate: new Date(2026, 1, 23),
+    }));
   });
 
   const renderDashboard = (notificationsEnabled: boolean) => {

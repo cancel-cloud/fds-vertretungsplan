@@ -1,5 +1,6 @@
 'use client';
 
+import { SUBSTITUTION_FUTURE_SCHOOL_DAYS } from '@/lib/substitution-date-range';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -17,7 +18,7 @@ interface MeResponseUser {
   notificationLookaheadSchoolDays: number;
 }
 
-const LOOKAHEAD_OPTIONS = [1, 2, 3, 4, 5];
+const LOOKAHEAD_OPTIONS = Array.from({ length: SUBSTITUTION_FUTURE_SCHOOL_DAYS }, (_, index) => index + 1);
 
 const detectBrowser = (userAgent: string): string => {
   if (/EdgA?|EdgiOS/i.test(userAgent)) {
@@ -128,7 +129,7 @@ export function UserSettingsPanel() {
         }
 
         setNotificationsEnabled(data.user.notificationsEnabled);
-        setLookaheadDays(data.user.notificationLookaheadSchoolDays);
+        setLookaheadDays(Math.min(SUBSTITUTION_FUTURE_SCHOOL_DAYS, data.user.notificationLookaheadSchoolDays));
 
         let nextDevices: PushDeviceDto[] = [];
         if (devicesResult.status === 'fulfilled') {

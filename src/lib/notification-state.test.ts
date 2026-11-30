@@ -53,13 +53,13 @@ describe('getNextSchoolDays', () => {
     expect(next.getFullYear()).toBe(2026);
   });
 
-  it('returns Fri, Mon, Tue for Thursday + 3 school days', () => {
+  it('caps legacy lookaheads at two school days', () => {
     const thursday = new Date(2026, 1, 12);
     const result = getNextSchoolDays(thursday, 3);
 
-    expect(result).toHaveLength(3);
-    expect(result.map((date) => date.getDay())).toEqual([5, 1, 2]);
-    expect(result.map((date) => date.getDate())).toEqual([13, 16, 17]);
+    expect(result).toHaveLength(2);
+    expect(result.map((date) => date.getDay())).toEqual([5, 1]);
+    expect(result.map((date) => date.getDate())).toEqual([13, 16]);
   });
 
   it('can include today when requested', () => {

@@ -1,3 +1,5 @@
+import { getSubstitutionDateRange } from '@/lib/substitution-date-range';
+
 const DEFAULT_SCHOOL_NAME = 'friedrich-dessauer-schule-limburg';
 
 export function resolveSchoolName() {
@@ -50,7 +52,7 @@ export function normalizeDateParam(dateParam: string | null, offsetParam: string
   }
 
   const offset = offsetParam ? Number.parseInt(offsetParam, 10) : 0;
-  const targetDate = new Date();
+  const targetDate = getSubstitutionDateRange().today;
   targetDate.setHours(0, 0, 0, 0);
 
   if (!Number.isNaN(offset) && offset !== 0) {

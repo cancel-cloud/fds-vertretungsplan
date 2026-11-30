@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
+import { SUBSTITUTION_FUTURE_SCHOOL_DAYS } from '@/lib/substitution-date-range';
 import { MatchResult } from '@/lib/schedule-matching';
 
 export const MIN_NOTIFICATION_LOOKAHEAD_SCHOOL_DAYS = 1;
-export const MAX_NOTIFICATION_LOOKAHEAD_SCHOOL_DAYS = 5;
+export const MAX_NOTIFICATION_LOOKAHEAD_SCHOOL_DAYS = SUBSTITUTION_FUTURE_SCHOOL_DAYS;
 
 const normalizeToken = (value: string): string => value.trim().toUpperCase();
 
