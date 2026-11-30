@@ -41,7 +41,7 @@ Am 30. November 2026 wurde die vorhandene Property `https://fds.devbrew.dev/` ü
 
 Nach Deployment die Startseite erneut in Search Console prüfen und eine Indexierung anfordern. Danach einen frischen Is-Agentic-Scan auswerten. Vorhandene deutsche Rechtsseiten benötigen keine englischen Duplikate; zusätzliche Firmen- oder Adressschemas werden nicht allein zur Score-Optimierung ergänzt.
 
-Die Änderungen sind lokal vorbereitet, nicht deployed. Ein neuer Produktionsscore und echte Produktionsantworten nach Deployment sind daher noch nicht verifiziert. Es werden keine neuen Umgebungsvariablen benötigt.
+Die Änderungen sind als [Vercel-Preview](https://fds-vertretungsplan-git-codex-agent-readiness-devbrew-team.vercel.app/) verfügbar, aber noch nicht produktiv deployed. Ein neuer Produktionsscore und echte Produktionsantworten nach Deployment sind daher noch nicht verifiziert. Es werden keine neuen Umgebungsvariablen benötigt.
 
 ## Kalender-Revision und persönlicher Preview-Test
 
