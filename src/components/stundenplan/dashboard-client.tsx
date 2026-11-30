@@ -402,7 +402,9 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
           <div className="motion-enter flex flex-wrap items-start justify-between gap-3" style={{ animationDelay: '40ms' }}>
             <div className="space-y-1 motion-fade">
               <h1 className="text-balance text-3xl font-semibold tracking-tight text-[rgb(var(--color-text))] md:text-4xl">
-                Vertretungsplan
+                {isAuthenticated
+                  ? 'Vertretungsplan'
+                  : 'Vertretungsplan der Friedrich-Dessauer-Schule Limburg'}
               </h1>
               <p className="text-sm uppercase tracking-[0.14em] text-[rgb(var(--color-text-secondary))]">
                 Schnellansicht
@@ -410,7 +412,7 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
               <p className="pt-1 text-sm text-[rgb(var(--color-text-secondary))]">
                 {isPersonalScope
                   ? 'Nur Änderungen, die zu deinem hinterlegten Stundenplan passen.'
-                  : 'Alle Vertretungen des ausgewählten Tages.'}
+                  : 'Aktuelle Vertretungen und Unterrichtsänderungen für heute und die kommenden Schultage. Wähle einen Tag und suche nach Klasse, Fach, Raum oder Lehrkraft.'}
               </p>
             </div>
             <div className="flex items-center gap-2">

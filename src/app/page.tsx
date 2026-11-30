@@ -12,8 +12,9 @@ import {
 } from '@/lib/stundenplan-page-guards';
 
 export const metadata: Metadata = {
-  title: 'Vertretungsplan - Dessauer Schule Limburg',
-  description: 'Hier finden Sie alle aktuellen Vertretungen und Änderungen für Ihre Klasse.',
+  title: 'FDS Vertretungsplan – Friedrich-Dessauer-Schule Limburg',
+  description:
+    'Aktuelle Vertretungen der Friedrich-Dessauer-Schule Limburg: Wähle einen Tag und finde Änderungen für deine Klasse, dein Fach, deinen Raum oder deine Lehrkraft.',
   alternates: {
     canonical: 'https://fds.devbrew.dev/',
   },

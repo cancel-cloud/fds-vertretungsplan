@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { metadata as homeMetadata } from '@/app/page';
 import { metadata as impressumMetadata } from '@/app/impressum/page';
 import { metadata as datenschutzMetadata } from '@/app/datenschutz/page';
+import { metadata as accountMetadata } from '@/app/stundenplan/layout';
 import robots from '@/app/robots';
 import sitemap from '@/app/sitemap';
 
@@ -11,6 +12,7 @@ describe('SEO metadata routes', () => {
   it.each([
     ['Impressum', impressumMetadata],
     ['Datenschutz', datenschutzMetadata],
+    ['Login, registration and account pages', accountMetadata],
   ])('marks %s as noindex,follow', (_label, metadata) => {
     expect(metadata?.robots).toMatchObject({
       index: false,

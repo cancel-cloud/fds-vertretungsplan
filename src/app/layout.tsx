@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
 import './globals.css';
 import { AppErrorBoundary } from '@/components/error-boundary';
 import { ThemeProvider } from '@/providers/theme-provider';
@@ -10,8 +11,9 @@ import { SpeedInsights } from '@vercel/speed-insights/next';
 import { SiteFooter } from '@/components/layout/site-footer';
 
 export const metadata: Metadata = {
-  title: 'Vertretungsplan - Dessauer Schule Limburg',
-  description: 'Hier finden Sie alle aktuellen Vertretungen und Änderungen für Ihre Klasse.',
+  title: 'FDS Vertretungsplan – Friedrich-Dessauer-Schule Limburg',
+  description:
+    'Aktuelle Vertretungen der Friedrich-Dessauer-Schule Limburg: Wähle einen Tag und finde Änderungen für deine Klasse, dein Fach, deinen Raum oder deine Lehrkraft.',
   manifest: '/manifest.webmanifest',
   appleWebApp: {
     capable: true,
@@ -50,7 +52,9 @@ export default function RootLayout({
                 <div className="flex flex-1 flex-col">{children}</div>
                 <SiteFooter />
               </div>
-              <GlobalCommandMenu isDemoMode={demoMode} />
+              <Suspense fallback={null}>
+                <GlobalCommandMenu isDemoMode={demoMode} />
+              </Suspense>
               <Analytics />
               <SpeedInsights />
             </PostHogProvider>

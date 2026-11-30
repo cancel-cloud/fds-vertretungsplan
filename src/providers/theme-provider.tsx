@@ -18,7 +18,6 @@ const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<ThemeMode>('system');
-  const [mounted, setMounted] = useState(false);
 
   const applyTheme = useCallback((newTheme: ThemeMode) => {
     const root = document.documentElement;
@@ -34,8 +33,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    setMounted(true);
-
     try {
       const savedTheme = localStorage.getItem(STORAGE_KEY);
       const parsedTheme = themes.includes(savedTheme as ThemeMode)
@@ -104,10 +101,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     }),
     [cycleTheme, setTheme, theme]
   );
-
-  if (!mounted) {
-    return null;
-  }
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

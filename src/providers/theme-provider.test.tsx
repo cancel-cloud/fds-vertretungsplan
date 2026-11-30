@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from '@testing-library/react';
+import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider, useTheme } from '@/providers/theme-provider';
 
@@ -56,6 +57,17 @@ function ThemeProbe() {
 }
 
 describe('ThemeProvider', () => {
+  it('includes page content in server HTML before effects run', () => {
+    const html = renderToString(
+      <ThemeProvider>
+        <main><h1>Vertretungsplan der Friedrich-Dessauer-Schule Limburg</h1></main>
+      </ThemeProvider>
+    );
+
+    expect(html).toContain('<main>');
+    expect(html).toContain('Vertretungsplan der Friedrich-Dessauer-Schule Limburg');
+  });
+
   beforeEach(() => {
     localStorage.clear();
     document.documentElement.className = '';
