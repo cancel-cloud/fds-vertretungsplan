@@ -3,33 +3,64 @@ import { describe, expect, it, vi } from 'vitest';
 import { CalendarWidget } from '@/components/calendar-widget';
 
 describe('CalendarWidget adjacent months', () => {
-  it('shows the future-limit explanation over future dates without blocking allowed dates', () => {
-    const onDateSelect = vi.fn();
-    render(
-      <CalendarWidget
-        selectedDate={new Date(2026, 10, 30)}
-        minDate={new Date(2026, 10, 26)}
-        maxDate={new Date(2026, 11, 2)}
-        futureLimitNotice="Auf Wunsch der Lehrkräfte ist die Vorschau auf die nächsten zwei Schultage begrenzt."
-        onDateSelect={onDateSelect}
-      />
-    );
-    expect(screen.getByRole('note')).toHaveTextContent('Auf Wunsch der Lehrkräfte');
-    const decemberFirst = screen.getAllByRole('gridcell', { name: '1' }).at(-1)!;
-    fireEvent.click(decemberFirst);
-    expect(onDateSelect).toHaveBeenCalledWith(new Date(2026, 11, 1));
+  const notice = 'Auf Wunsch der Lehrkräfte ist die Vorschau auf die nächsten zwei Schultage begrenzt.';
+  const setupNotice = () => render(
+    <CalendarWidget
+      selectedDate={new Date(2026, 10, 30)}
+      minDate={new Date(2026, 10, 26)}
+      maxDate={new Date(2026, 11, 2)}
+      futureLimitNotice={notice}
+      onDateSelect={vi.fn()}
+    />
+  );
+
+  it('keeps the explanation collapsed behind a compact info button', () => {
+    setupNotice();
+    expect(screen.getByRole('button', { name: 'Information zur Vorschau' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('gridcell')).toHaveLength(42);
+    expect(screen.getAllByRole('gridcell', { name: '1' }).at(-1)).toBeEnabled();
   });
 
-  it('omits the note when the displayed dates are all before the future cutoff', () => {
-    render(
-      <CalendarWidget
-        selectedDate={new Date(2026, 9, 15)}
-        maxDate={new Date(2026, 11, 2)}
-        futureLimitNotice="Vorschau begrenzt"
-        onDateSelect={vi.fn()}
-      />
-    );
-    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+  it('shows the explanation on hover and hides it on leave', () => {
+    setupNotice();
+    const trigger = screen.getByRole('button', { name: 'Information zur Vorschau' });
+    fireEvent.pointerEnter(trigger, { pointerType: 'mouse' });
+    expect(screen.getByRole('tooltip')).toHaveTextContent(notice);
+    fireEvent.pointerLeave(trigger, { pointerType: 'mouse' });
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+  });
+
+  it('opens on a tap and closes on the second tap or outside press', () => {
+    setupNotice();
+    const trigger = screen.getByRole('button', { name: 'Information zur Vorschau' });
+    fireEvent.click(trigger);
+    expect(screen.getByRole('tooltip')).toHaveTextContent(notice);
+    fireEvent.click(trigger);
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    fireEvent.click(trigger);
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+  });
+
+  it('supports keyboard focus and Escape dismissal', () => {
+    setupNotice();
+    const trigger = screen.getByRole('button', { name: 'Information zur Vorschau' });
+    fireEvent.focus(trigger);
+    expect(screen.getByRole('tooltip')).toHaveTextContent(notice);
+    expect(trigger).toHaveAttribute('aria-describedby', screen.getByRole('tooltip').id);
+    fireEvent.keyDown(trigger, { key: 'Escape' });
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    fireEvent.blur(trigger);
+    fireEvent.focus(trigger);
+    expect(screen.getByRole('tooltip')).toBeInTheDocument();
+    fireEvent.blur(trigger);
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+  });
+
+  it('does not show a trigger when there is no future-limit explanation', () => {
+    render(<CalendarWidget selectedDate={new Date(2026, 10, 30)} onDateSelect={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: 'Information zur Vorschau' })).not.toBeInTheDocument();
   });
 
   it('selects December 1 directly from the November grid', () => {

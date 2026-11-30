@@ -42,3 +42,11 @@ Am 30. November 2026 wurde die vorhandene Property `https://fds.devbrew.dev/` ü
 Nach Deployment die Startseite erneut in Search Console prüfen und eine Indexierung anfordern. Danach einen frischen Is-Agentic-Scan auswerten. Vorhandene deutsche Rechtsseiten benötigen keine englischen Duplikate; zusätzliche Firmen- oder Adressschemas werden nicht allein zur Score-Optimierung ergänzt.
 
 Die Änderungen sind lokal vorbereitet, nicht deployed. Ein neuer Produktionsscore und echte Produktionsantworten nach Deployment sind daher noch nicht verifiziert. Es werden keine neuen Umgebungsvariablen benötigt.
+
+## Kalender-Revision und persönlicher Preview-Test
+
+Der Hinweis auf die Vorschaugrenze liegt jetzt hinter einem Info-Symbol unten rechts außerhalb des Datumsrasters. Er öffnet per Hover, Tastaturfokus oder Tippen und schließt per erneutem Tippen, Escape oder Wegklicken. Der geschlossene Hinweis belegt keine Kalenderzellen. Acht Kalendertests decken die neue Bedienung und die unveränderte Datumsauswahl ab.
+
+Mit dem angemeldeten Nutzer wurde auf der Preview ein vorübergehender Eintrag für eine tatsächlich gemeldete Vertretung am 1. Dezember angelegt. Die persönliche Ansicht zeigte genau den passenden Treffer, auch bei einem vollständigen Aufruf der Startseite. Danach wurde der Testeintrag entfernt und gespeichert; die erneut geladene Stundenplantabelle stimmte mit dem zuvor gesicherten Original überein. Die vorhandenen Einträge wurden nicht bearbeitet. Beim Speichern aktualisiert die Anwendung wie üblich ihre Vorlagenhistorie.
+
+Browserprüfung des neuen Kalenderhinweises auf dem lokalen Produktionsbuild: Desktop-Einblendung und Position sowie mobiler Kalenderdialog bei 390 × 844 Pixeln einschließlich Öffnen und Schließen per Tippen erfolgreich. Die vollständige Testsuite umfasst jetzt **281 bestandene Tests**; Lint, TypeScript und Produktionsbuild sind erfolgreich.
