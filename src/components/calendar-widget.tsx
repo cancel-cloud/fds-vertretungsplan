@@ -300,12 +300,14 @@ export function CalendarWidget({
                   className={[
                     'motion-safe-base m-0.5 flex items-center justify-center rounded-md p-2 text-sm',
                     'focus-visible:ring-ring/60 focus-visible:ring-2 focus-visible:outline-none',
-                    calendarDate.isOtherMonth ? 'text-muted-foreground opacity-60' : 'text-foreground',
+                    calendarDate.isOtherMonth && !calendarDate.isSelectable
+                      ? 'text-muted-foreground opacity-60'
+                      : 'text-foreground',
                     !calendarDate.isSelectable
                       ? 'cursor-not-allowed bg-muted/30 text-muted-foreground opacity-45'
                       : calendarDate.isSelected
                         ? 'bg-primary text-primary-foreground shadow-[0_0_0_2px_rgb(var(--color-primary)/0.25)]'
-                        : 'hover:bg-accent',
+                        : 'cursor-pointer hover:bg-accent',
                     calendarDate.isToday && !calendarDate.isSelected ? 'border border-primary motion-fade' : '',
                   ].join(' ')}
                 >
