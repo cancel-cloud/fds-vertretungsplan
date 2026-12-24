@@ -1,9 +1,11 @@
+import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { DashboardClient } from '@/components/stundenplan/dashboard-client';
 import { LandingHeader } from '@/components/layout/landing-header';
 import { DASHBOARD_SCOPE_PARAM, parseDashboardScope } from '@/lib/dashboard-scope';
 import { isDemoMode } from '@/lib/demo-config';
 import { buildPathWithSearchParams } from '@/lib/login-target';
+import { loadDashboardSnapshot } from '@/lib/server/dashboard-snapshot';
 import {
   getOptionalSignedInUser,
   redirectIfBootstrapAdminRegistrationRequired,
@@ -55,11 +57,24 @@ export default async function StundenplanDashboardPage({ searchParams }: Dashboa
     await redirectIfAdminSetupRequired(user);
   }
 
+  const initialSnapshot = await loadDashboardSnapshot({
+    user,
+    scope,
+    params: resolvedSearchParams,
+    headers: await headers(),
+    demoMode,
+  });
+
   return (
     <div className="bg-[rgb(var(--color-background))]">
       <LandingHeader />
       <main id="main-content" className="mx-auto w-full max-w-7xl px-4 py-8 md:px-6">
-        <DashboardClient initialScope={scope} isAuthenticated={Boolean(user)} isDemoMode={demoMode} />
+        <DashboardClient
+          initialScope={scope}
+          isAuthenticated={Boolean(user)}
+          isDemoMode={demoMode}
+          initialSnapshot={initialSnapshot}
+        />
       </main>
     </div>
   );
