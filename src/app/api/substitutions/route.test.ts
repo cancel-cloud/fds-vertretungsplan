@@ -58,7 +58,7 @@ describe('api/substitutions route', () => {
     const req = new NextRequest('http://localhost/api/substitutions?date=20250206');
     const first = await GET(req);
     expect(first.status).toBe(200);
-    expect(first.headers.get('Cache-Control')).toBe('no-store');
+    expect(first.headers.get('Vercel-CDN-Cache-Control')).toBe('public, s-maxage=9');
     vi.setSystemTime(new Date('2025-02-10T23:00:01Z'));
     expect((await GET(req)).status).toBe(400);
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -104,6 +104,12 @@ describe('api/substitutions route', () => {
     expect(first.status).toBe(200);
     expect(second.status).toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(first.headers.get('Cache-Control')).toBe('public, max-age=0, must-revalidate');
+    expect(first.headers.get('Vercel-CDN-Cache-Control')).toBe('public, s-maxage=30');
+
+    vi.setSystemTime(new Date('2025-02-10T12:00:20Z'));
+    const aged = await GET(req);
+    expect(aged.headers.get('Vercel-CDN-Cache-Control')).toBe('public, s-maxage=10');
   });
 
   it('returns meta response without raw upstream config', async () => {
@@ -124,6 +130,8 @@ describe('api/substitutions route', () => {
     expect(response.status).toBe(200);
     expect(json.type).toBe('meta');
     expect(json.config).toBeUndefined();
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(response.headers.get('Vercel-CDN-Cache-Control')).toBeNull();
   });
 
   it('enforces rate limiting with retry-after header', async () => {
@@ -175,6 +183,7 @@ describe('api/substitutions route', () => {
 
     expect(response.status).toBe(503);
     expect(json.error).toContain('nicht erreichbar');
+    expect(response.headers.get('Vercel-CDN-Cache-Control')).toBeNull();
   });
 
   it('retries on transient network errors and eventually succeeds', async () => {

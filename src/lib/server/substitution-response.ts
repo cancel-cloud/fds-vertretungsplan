@@ -47,6 +47,46 @@ const responseCache = new Map<
 >();
 const rateLimitStore = new Map<string, { count: number; resetAt: number }>();
 
+const berlinTimeFormatter = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/Berlin',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
+
+function getSecondsUntilBerlinMidnight(now: number): number {
+  const [hours, minutes, seconds] = berlinTimeFormatter
+    .format(now)
+    .split(':')
+    .map(Number);
+  return 86_400 - (hours * 3600 + minutes * 60 + seconds);
+}
+
+/**
+ * Lets Vercel's CDN answer repeat requests while browsers still revalidate.
+ * The lifetime is what remains of the in-memory TTL, so data never gets older
+ * than it already could, and it ends before the allowed date window moves.
+ */
+function createSubstitutionHeaders(
+  data: SubstitutionApiResponse,
+  cachedAt: number
+): Record<string, string> {
+  const now = Date.now();
+  const maxAge = Math.min(
+    Math.floor((cachedAt + RESPONSE_CACHE_TTL_MS - now) / 1000),
+    getSecondsUntilBerlinMidnight(now) - 1
+  );
+  if (data.type !== 'substitution' || maxAge <= 0) {
+    return { 'Cache-Control': 'no-store' };
+  }
+
+  return {
+    'Cache-Control': 'public, max-age=0, must-revalidate',
+    'Vercel-CDN-Cache-Control': `public, s-maxage=${maxAge}`,
+  };
+}
+
 function getClientIp(req: NextRequest) {
   const forwardedFor = req.headers.get('x-forwarded-for');
   if (forwardedFor) {
@@ -272,9 +312,7 @@ export async function getSubstitutionResponse(req: NextRequest) {
       );
 
       return NextResponse.json(cached.data, {
-        headers: {
-          'Cache-Control': 'no-store',
-        },
+        headers: createSubstitutionHeaders(cached.data, cached.timestamp),
       });
     }
 
@@ -331,9 +369,7 @@ export async function getSubstitutionResponse(req: NextRequest) {
       );
 
       return NextResponse.json(responsePayload, {
-        headers: {
-          'Cache-Control': 'no-store',
-        },
+        headers: createSubstitutionHeaders(responsePayload, Date.now()),
       });
     }
 
