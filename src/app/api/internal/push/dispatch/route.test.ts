@@ -343,6 +343,37 @@ describe('api/internal/push/dispatch route', () => {
     expect(notificationStateFindManyMock).toHaveBeenCalledTimes(1);
   });
 
+  it('loads notification state once and keeps delta decisions per user', async () => {
+    const userCount = 25;
+    userFindManyMock.mockResolvedValue(
+      Array.from({ length: userCount }, (_, index) => ({ ...createUser(), id: `user-${index}` }))
+    );
+    fetchUntisRowsMock.mockImplementation(async (date: Date) => ({
+      date: date.getFullYear() * 10000 + (date.getMonth() + 1) * 100 + date.getDate(),
+      rows: [createRow('MAT', 'ABC')],
+    }));
+
+    const { POST } = await import('@/app/api/internal/push/dispatch/route');
+    const first = await (await POST(createRequest('?force=1'))).json();
+
+    expect(first.usersTouched).toBe(userCount);
+    expect(first.notificationsSent).toBe(userCount * 2);
+    expect(notificationStateFindManyMock).toHaveBeenCalledTimes(1);
+
+    // Everyone but user-0 has already received the current fingerprints.
+    const savedStates = notificationStateUpsertMock.mock.calls
+      .map(([args]) => args.create)
+      .filter((state) => state.userId !== 'user-0');
+    notificationStateFindManyMock.mockResolvedValue(savedStates);
+    sendPushMessageMock.mockClear();
+
+    const second = await (await POST(createRequest('?force=1'))).json();
+
+    expect(second.usersTouched).toBe(1);
+    expect(second.skippedUnchanged).toBe((userCount - 1) * 2);
+    expect(sendPushMessageMock).toHaveBeenCalledTimes(2);
+  });
+
   it('rejects GET requests with method not allowed', async () => {
     const { GET } = await import('@/app/api/internal/push/dispatch/route');
     const response = await GET(createGetRequest('?force=1'));

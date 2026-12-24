@@ -14,9 +14,11 @@ import { fetchUntisRows, toUntisDateNumber } from '@/lib/substitution-fetcher';
 import { verifyQstashSignature } from '@/lib/qstash';
 import { isDemoMode, resolveDemoAwareEnv } from '@/lib/demo-config';
 import { removePushSubscriptionsForUser } from '@/lib/push-service';
+import { forEachWithConcurrency } from '@/lib/concurrency';
 import { LessonDuration } from '@/types/user-system';
 
 const TIMEZONE = process.env.APP_TIMEZONE ?? 'Europe/Berlin';
+const USER_CONCURRENCY = 10;
 
 const getZonedDate = (source: Date): Date => {
   const formatter = new Intl.DateTimeFormat('en-CA', {
@@ -143,9 +145,24 @@ async function runDispatch(req: NextRequest) {
         some: {},
       },
     },
-    include: {
-      timetableEntries: true,
-      pushSubscriptions: true,
+    select: {
+      id: true,
+      notificationLookaheadSchoolDays: true,
+      timetableEntries: {
+        select: {
+          id: true,
+          weekday: true,
+          startPeriod: true,
+          duration: true,
+          subjectCode: true,
+          teacherCode: true,
+          room: true,
+          weekMode: true,
+        },
+      },
+      pushSubscriptions: {
+        select: { endpoint: true, p256dh: true, auth: true },
+      },
     },
   });
 
@@ -215,7 +232,7 @@ async function runDispatch(req: NextRequest) {
     let summaryNoMatchUsers = 0;
     let summaryTotalMatches = 0;
 
-    for (const user of users) {
+    await forEachWithConcurrency(users, USER_CONCURRENCY, async (user) => {
       const entries = toTimetableMatchEntries(user.timetableEntries);
       const lookaheadDays = getNotificationSchoolDays(
         now,
@@ -238,7 +255,7 @@ async function runDispatch(req: NextRequest) {
       const eligibleSubscriptions = filterEligibleSubscriptions(user.pushSubscriptions, deviceFilter);
       if (eligibleSubscriptions.length === 0) {
         skippedNoEligibleDevice += 1;
-        continue;
+        return;
       }
 
       summaryUsersAttempted += 1;
@@ -290,7 +307,7 @@ async function runDispatch(req: NextRequest) {
         usersTouched += 1;
         summaryUsersSent += 1;
       }
-    }
+    });
 
     return NextResponse.json({
       ok: true,
@@ -320,7 +337,18 @@ async function runDispatch(req: NextRequest) {
   let skippedUnchanged = 0;
   let skippedNoEligibleDevice = 0;
 
-  for (const user of users) {
+  const notificationStates = await prisma.notificationState.findMany({
+    where: {
+      userId: { in: users.map((user) => user.id) },
+      targetDate: { in: [...fetchDates.keys()] },
+    },
+    select: { userId: true, targetDate: true, lastFingerprint: true },
+  });
+  const fingerprintByUserDate = new Map(
+    notificationStates.map((state) => [`${state.userId}:${state.targetDate}`, state.lastFingerprint])
+  );
+
+  await forEachWithConcurrency(users, USER_CONCURRENCY, async (user) => {
     const entries = toTimetableMatchEntries(user.timetableEntries);
 
     const lookaheadDays = getNotificationSchoolDays(
@@ -328,14 +356,6 @@ async function runDispatch(req: NextRequest) {
       clampNotificationLookaheadSchoolDays(user.notificationLookaheadSchoolDays),
       { includeToday: demoMode }
     );
-    const targetDateNumbers = lookaheadDays.map((date) => toUntisDateNumber(date));
-    const notificationStates = await prisma.notificationState.findMany({
-      where: {
-        userId: user.id,
-        targetDate: { in: targetDateNumbers },
-      },
-    });
-    const stateByDate = new Map(notificationStates.map((state) => [state.targetDate, state]));
     let userWasTouched = false;
 
     for (const dayDate of lookaheadDays) {
@@ -346,10 +366,10 @@ async function runDispatch(req: NextRequest) {
       const currentMatchCount = keys.length;
       const currentFingerprint =
         currentMatchCount > 0 ? buildNotificationFingerprint(user.id, dateNumber, keys) : null;
-      const previousState = stateByDate.get(dateNumber) ?? null;
+      const previousFingerprint = fingerprintByUserDate.get(`${user.id}:${dateNumber}`) ?? null;
 
       const action = resolveNotificationDeltaAction(
-        previousState?.lastFingerprint ?? null,
+        previousFingerprint,
         currentFingerprint,
         currentMatchCount
       );
@@ -456,7 +476,7 @@ async function runDispatch(req: NextRequest) {
         });
       }
     }
-  }
+  });
 
   return NextResponse.json({
     ok: true,
