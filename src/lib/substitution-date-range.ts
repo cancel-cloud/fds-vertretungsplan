@@ -12,7 +12,8 @@ export const SUBSTITUTION_FUTURE_SCHOOL_DAYS = 2;
 // Dates here represent Berlin calendar days, using local Date fields for the UI.
 export function getSubstitutionDateRange(
   now = new Date(),
-  schoolDays?: number[]
+  schoolDays?: number[],
+  incomplete = false
 ) {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Europe/Berlin',
@@ -28,6 +29,7 @@ export function getSubstitutionDateRange(
   return {
     today,
     days,
+    incomplete,
     upcoming,
     minDate: days?.[0] ?? addSchoolDays(today, -SUBSTITUTION_PAST_SCHOOL_DAYS),
     maxDate:
@@ -54,6 +56,11 @@ export function clampSubstitutionDate(
   date: Date,
   range: SubstitutionDateRange = getSubstitutionDateRange()
 ): Date {
+  if (range.incomplete) {
+    const base = range.upcoming?.[0];
+    const requested = startOfLocalDay(date);
+    return base && requested >= range.today && requested <= base ? base : requested;
+  }
   const day = normalizeToSchoolDay(date);
   if (range.days)
     return range.days.find((candidate) => candidate >= day) ?? range.maxDate;

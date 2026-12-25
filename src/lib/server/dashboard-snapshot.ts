@@ -112,6 +112,13 @@ export async function loadDashboardSnapshot({
       snapshot.substitutions.isStale =
         response.headers.get('X-Data-Source') === 'stale-cache';
       const payload = await response.json();
+      if (!demoMode && payload.calendarIncomplete && payload.schoolDays?.length) {
+        snapshot.calendarIncomplete = true;
+        snapshot.schoolDays = payload.schoolDays;
+        if (!response.ok && date) {
+          snapshot.dateKey = snapshot.substitutions.dateKey = formatDateForApi(date);
+        }
+      }
       if (response.ok) {
         if (!demoMode && payload.schoolDays?.includes(payload.date)) {
           snapshot.schoolDays = payload.schoolDays;

@@ -108,6 +108,100 @@ describe('api/substitutions route', () => {
     }
   );
 
+  const keys = [20250206, 20250207, 20250210, 20250211, 20250212];
+  const windowRequest = (date = keys[2]) =>
+    new NextRequest('http://localhost/api/substitutions?window=1&date=' + date);
+
+  describe.each([-2, -1, 1, 2])('missing offset %i', (offset) => {
+    it.each(['timeout', 'import', 'invalid'])(
+      'isolates %s and recovers on refresh',
+      async (failure) => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2025-02-10T12:00Z'));
+        let recovered = false;
+        vi.stubGlobal(
+          'fetch',
+          vi.fn(async (_url: string, init: RequestInit) => {
+            const { dateOffset } = JSON.parse(String(init.body));
+            if (!recovered && dateOffset === offset) {
+              if (failure === 'timeout')
+                throw new DOMException('timeout', 'TimeoutError');
+              return Response.json({
+                payload: {
+                  date: keys[2],
+                  rows: [],
+                  importInProgress: failure === 'import',
+                },
+              });
+            }
+            return Response.json({
+              payload: { date: keys[2 + dateOffset], rows: [] },
+            });
+          })
+        );
+        const { GET } = await import('./route');
+        const request = async (date?: number) => {
+          const result = GET(windowRequest(date));
+          await vi.advanceTimersByTimeAsync(500);
+          return result;
+        };
+        const missing = keys[2 + offset];
+        const first = await request();
+        expect(first.status).toBe(200);
+        expect(await first.json()).toMatchObject({
+          date: keys[2],
+          calendarIncomplete: true,
+          schoolDays: keys.filter((key) => key !== missing),
+        });
+        const explicit = await request(missing);
+        expect(explicit.status).toBe(503);
+        expect(await explicit.json()).toMatchObject({
+          date: missing,
+          calendarIncomplete: true,
+          error: expect.any(String),
+        });
+        recovered = true;
+        const refreshed = await (await request(missing)).json();
+        expect(refreshed).toMatchObject({ date: missing, schoolDays: keys });
+        expect(refreshed.calendarIncomplete).toBeUndefined();
+      }
+    );
+  });
+
+  it('returns the ready base within 1.5 seconds even when all neighbours hang', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2025-02-10T12:00Z'));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) =>
+        JSON.parse(String(init.body)).dateOffset
+          ? new Promise<Response>(() => {})
+          : Response.json({ payload: { date: keys[2], rows: [] } })
+      )
+    );
+    const { GET } = await import('./route');
+    const pending = GET(windowRequest());
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(await (await pending).json()).toMatchObject({
+      date: keys[2],
+      calendarIncomplete: true,
+      schoolDays: [keys[2]],
+    });
+  });
+
+  it('keeps the last school day when the next school year is unavailable', async () => {
+    vi.setSystemTime(new Date('2026-06-26T12:00Z'));
+    calendar([20260624, 20260625, 20260626]);
+    const { GET } = await import('./route');
+    const result = await GET(windowRequest(20260626));
+    expect(await result.json()).toMatchObject({
+      date: 20260626,
+      calendarIncomplete: true,
+      schoolDays: [20260624, 20260625, 20260626],
+    });
+    expect((await GET(windowRequest(20260629))).status).toBe(503);
+  });
+
   it('does not interpret an import as an empty plan or holiday', async () => {
     vi.stubGlobal(
       'fetch',
@@ -164,14 +258,12 @@ describe('api/substitutions route', () => {
       },
     };
 
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(JSON.stringify(payload), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        })
-      );
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    );
     vi.stubGlobal('fetch', fetchMock);
 
     const { GET } = await import('@/app/api/substitutions/route');

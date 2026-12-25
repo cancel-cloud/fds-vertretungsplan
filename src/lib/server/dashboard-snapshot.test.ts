@@ -153,6 +153,16 @@ describe('request-specific dashboard snapshot', () => {
     expect(result).toMatchObject({todayKey:'20261225',dateKey:'20270113',schoolDays,substitutions:{dateKey:'20270113',data:{date:20270113}}});
   });
 
+  it('keeps an unavailable requested date even outside the fallback weekday window', async () => {
+    vi.setSystemTime(new Date('2026-12-25T12:00:00Z'));
+    mocks.response.mockResolvedValue(Response.json({
+      date:20270114,schoolDays:[20270113,20270115],calendarIncomplete:true,error:'Nicht verfügbar',
+    }, {status:503}));
+    const snapshot=await loadDashboardSnapshot({...options(),params:{date:'20270114'}});
+    expect(snapshot).toMatchObject({calendarIncomplete:true,dateKey:'20270114',schoolDays:[20270113,20270115],
+      substitutions:{dateKey:'20270114',status:503,error:'Nicht verfügbar',data:null}});
+  });
+
   it('rejects a source payload for a different day', async () => {
     mocks.response.mockResolvedValue(
       Response.json({ type: 'substitution', date: 20261201, rows: [] })

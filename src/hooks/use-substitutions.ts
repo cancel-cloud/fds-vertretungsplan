@@ -76,7 +76,7 @@ export function useSubstitutions(
     seed?.dateKey ?? null
   );
   const [lastUpdate, setLastUpdate] = useState<string | null>(
-    seed?.data?.type === 'substitution' ? (seed.data.lastUpdate ?? null) : null
+    seed?.data?.type === 'substitution' ? seed.data.lastUpdate ?? null : null
   );
   const [isStale, setIsStale] = useState(seed?.isStale ?? false);
   const [fetchedAt, setFetchedAt] = useState<string | null>(
@@ -170,11 +170,7 @@ export function useSubstitutions(
 
       const data: SubstitutionApiResponse = await response.json();
       if (controller.signal.aborted) return;
-      if (String(data.date) !== dateString && data.type === 'substitution' && data.schoolDays?.includes(data.date)) {
-        // The calendar changed since SSR. Refresh the selection and plan together.
-        window.location.reload();
-        return;
-      }
+      // Never navigate on an inconsistent response from another instance.
       if (String(data.date) !== dateString)
         throw new Error(
           'Die gelieferten Vertretungsdaten gehören zu einem anderen Datum.'
@@ -198,13 +194,14 @@ export function useSubstitutions(
       const processed = processApiResponse(data.rows);
       const updated = data.lastUpdate ?? null;
       setLastUpdate(updated);
-      cache.set(cacheKey, {
-        data: processed,
-        timestamp: Date.now(),
-        lastUpdate: updated,
-        isStale: stale,
-        fetchedAt: receivedAt,
-      });
+      if (!data.calendarIncomplete)
+        cache.set(cacheKey, {
+          data: processed,
+          timestamp: Date.now(),
+          lastUpdate: updated,
+          isStale: stale,
+          fetchedAt: receivedAt,
+        });
       pruneCache();
 
       setSubstitutions(processed);

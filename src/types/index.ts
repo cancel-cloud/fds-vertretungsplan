@@ -136,6 +136,7 @@ export interface SubstitutionApiMetaResponse {
 
 export interface SubstitutionApiSuccessResponse {
   schoolDays?: number[];
+  calendarIncomplete?: boolean;
   type: 'substitution';
   date: number;
   rows: WebUntisSubstitutionRow[];

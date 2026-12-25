@@ -52,17 +52,40 @@ describe('server-initialized substitutions', () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
-  it('fetches a changed date rather than showing the initial date snapshot', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(
-        Response.json({
-          type: 'substitution',
-          date: 20261201,
-          rows: [],
-          lastUpdate: '11:00',
-        })
+  it('rejects repeated inconsistent responses without navigating or caching the wrong date', async () => {
+    const fetchMock = vi.fn(async () =>
+      Response.json({
+        type: 'substitution',
+        date: 20261202,
+        schoolDays: [20261201, 20261202],
+        rows: [],
+      })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { result } = renderHook(() =>
+      useSubstitutions(new Date(2026, 11, 1))
+    );
+    for (let i = 1; i <= 3; i++) {
+      await waitFor(() =>
+        expect(result.current.error).toContain('anderen Datum')
       );
+      expect(result.current.substitutions).toEqual([]);
+      expect(fetchMock).toHaveBeenCalledTimes(i);
+      if (i < 3) await act(async () => result.current.refetch());
+    }
+    log.mockRestore();
+  });
+
+  it('fetches a changed date rather than showing the initial date snapshot', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      Response.json({
+        type: 'substitution',
+        date: 20261201,
+        rows: [],
+        lastUpdate: '11:00',
+      })
+    );
     vi.stubGlobal('fetch', fetchMock);
     const { result, rerender } = renderHook(
       ({ day }) => useSubstitutions(new Date(2026, 10, day), initial),

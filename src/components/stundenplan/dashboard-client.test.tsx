@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   routerPush: vi.fn(),
   routerReplace: vi.fn(),
   router: {
+    refresh: vi.fn(),
     push: vi.fn(),
     replace: vi.fn(),
   },
@@ -179,6 +180,47 @@ describe('DashboardClient Apple push promo integration', () => {
       view.rerender(page());
       expect(formatDateForApi(mocks.substitutionsMock.mock.lastCall![0])).toBe(date==='20261228'?'20270113':date);
     }
+  });
+
+  it.each([-86400, 86400, -5, 5])('anchors midnight to server time with %i seconds of device skew', skew => {
+    const server = Date.parse('2026-02-16T22:59:58Z');
+    const device = server + skew * 1000;
+    vi.setSystemTime(device);
+    const snapshot = {
+      todayKey:'20260216',dateKey:'20260216',schoolDays:[20260212,20260213,20260216,20260217,20260218],
+      entries:[],user:null,timetableError:null,
+      substitutions:{dateKey:'20260216',data:null,error:null,status:200,isStale:false,fetchedAt:new Date(server).toISOString()},
+    };
+    render(<DashboardClient isAuthenticated={false} initialScope="all" initialSnapshot={snapshot}/>);
+    fireEvent.focus(window);
+    expect(mocks.router.refresh).not.toHaveBeenCalled();
+    vi.setSystemTime(device + 3000);
+    fireEvent.focus(window);
+    vi.setSystemTime(device + 63000);
+    fireEvent.focus(window);
+    fireEvent(document,new Event('visibilitychange'));
+    expect(mocks.router.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a failed day selected and offers only verified dates until refresh', () => {
+    mocks.searchParams.set('date','20260217');
+    const view = render(<DashboardClient isAuthenticated={false} initialScope="all" initialSnapshot={{
+      todayKey:'20260216',dateKey:'20260217',schoolDays:[20260216,20260218],calendarIncomplete:true,
+      entries:[],user:null,timetableError:null,
+      substitutions:{dateKey:'20260217',data:null,error:'Nicht verfügbar',status:503,isStale:false,fetchedAt:new Date().toISOString()},
+    }}/>);
+    expect(mocks.substitutionsMock).toHaveBeenLastCalledWith(new Date(2026,1,17));
+    expect(mocks.routerReplace).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button',{name:/Di.*17[.]02/})).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Erneut laden'));
+    expect(mocks.router.refresh).toHaveBeenCalledOnce();
+    view.rerender(<DashboardClient isAuthenticated={false} initialScope="all" initialSnapshot={{
+      todayKey:'20260216',dateKey:'20260217',schoolDays:[20260212,20260213,20260216,20260217,20260218],
+      entries:[],user:null,timetableError:null,
+      substitutions:{dateKey:'20260217',data:null,error:null,status:200,isStale:false,fetchedAt:new Date().toISOString()},
+    }}/>);
+    expect(screen.getByRole('button',{name:/Di.*17[.]02/})).toBeInTheDocument();
+    expect(screen.queryByText('Erneut laden')).not.toBeInTheDocument();
   });
 
   it('offers Monday through Wednesday on a weekend', () => {

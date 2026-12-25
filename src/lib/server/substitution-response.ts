@@ -183,6 +183,31 @@ async function lookup(school: string, anchor: number, offset = 0) {
   }
 }
 
+// Slow offsets may still populate the shared cache, but must never consume
+// the dashboard's remaining eight-second initial-render budget.
+async function neighbour(
+  school: string,
+  anchor: number,
+  offset: number,
+  startedAt: number
+) {
+  const budget = Math.min(1500, 7500 - (Date.now() - startedAt));
+  if (budget <= 0) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      lookup(school, anchor, offset),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), budget);
+      }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function getSubstitutionResponse(
   req: NextRequest,
   dashboard = false
@@ -318,6 +343,7 @@ export async function getSubstitutionResponse(
       );
     let selected = base;
     let schoolDays: number[] | undefined;
+    let calendarIncomplete = false;
     let stale = base.stale;
     if (
       dashboard ||
@@ -326,28 +352,47 @@ export async function getSubstitutionResponse(
     ) {
       const anchor = base.data.date;
       const [older, previous, next, last] = await Promise.all(
-        [-2, -1, 1, 2].map((offset) => lookup(school, anchor, offset))
+        [-2, -1, 1, 2].map((offset) =>
+          neighbour(school, anchor, offset, startedAt)
+        )
       );
-      if (
-        !next ||
-        !last ||
-        next.data.date >= last.data.date ||
-        (older && previous && older.data.date >= previous.data.date)
-      )
-        throw new UntisUpstreamError('Incomplete school calendar', {
-          retryable: true,
-        });
+      // Keep independent successes. Inconsistent pairs cannot prove either offset.
+      const pastConflict =
+        older && previous && older.data.date >= previous.data.date;
+      const futureConflict = next && last && next.data.date >= last.data.date;
       const days = [
-        ...(older && previous ? [older] : []),
-        ...(previous ? [previous] : []),
+        ...(pastConflict ? [] : [older, previous]),
         base,
-        next,
-        last,
-      ];
+        ...(futureConflict ? [] : [next, last]),
+      ].filter((day) => day !== null);
       schoolDays = days.map((day) => day.data.date);
-      if (!dashboard && (numeric < schoolDays[0] || numeric > last.data.date))
-        return invalid();
-      selected = days.find((day) => day.data.date >= numeric) ?? last;
+      calendarIncomplete = days.length !== 5;
+      if (calendarIncomplete) {
+        // Only today's lookup proves the gap up to the base. Missing offsets
+        // are unknown, never evidence of another holiday.
+        const exact = days.find((day) => day.data.date === numeric);
+        if (!exact && (numeric < today || numeric > anchor)) {
+          return NextResponse.json(
+            {
+              date: numeric,
+              schoolDays,
+              calendarIncomplete,
+              error: 'Der Plan für diesen Tag ist momentan nicht verfügbar.',
+            },
+            { status: 503, headers: { 'Cache-Control': 'no-store' } }
+          );
+        }
+        selected = exact ?? base;
+      } else {
+        const end = days[days.length - 1];
+        if (
+          !dashboard &&
+          ((numeric < schoolDays[0] && numeric < today) ||
+            numeric > end.data.date)
+        )
+          return invalid();
+        selected = days.find((day) => day.data.date >= numeric) ?? end;
+      }
       stale = days.some((day) => day.stale);
     }
     const data = selected.data;
@@ -361,7 +406,11 @@ export async function getSubstitutionResponse(
       }
     );
     return NextResponse.json(
-      { ...data, schoolDays },
+      {
+        ...data,
+        schoolDays,
+        ...(calendarIncomplete ? { calendarIncomplete } : {}),
+      },
       {
         headers: {
           'Cache-Control': 'no-store',
