@@ -1,14 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { parseDateParam } from '@/lib/date-utils';
-import { isSubstitutionDateAllowed } from '@/lib/substitution-date-range';
-import { SubstitutionApiResponse, WebUntisResponse } from '@/types';
+import { getSubstitutionDateRange } from '@/lib/substitution-date-range';
+import {
+  SubstitutionApiResponse,
+  SubstitutionApiSuccessResponse,
+} from '@/types';
 import { captureServerEvent } from '@/lib/analytics/posthog-server';
 import { ANALYTICS_EVENTS } from '@/lib/analytics/events';
 import { sanitizeDeviceId } from '@/lib/analytics/device-id';
 import {
-  buildSubstitutionUrl,
   normalizeDateParam,
-  resolveBaseUrl,
   resolveSchoolName,
 } from '@/app/api/substitutions/route-utils';
 import {
@@ -22,11 +23,10 @@ import {
   getDemoRowsForDate,
   getStoredDemoDataset,
 } from '@/lib/demo-substitutions';
-import {
-  buildUntisRequestPayload,
-  requestUntisSubstitutionData,
-  UntisUpstreamError,
-} from '@/lib/untis-client';
+import { UntisUpstreamError } from '@/lib/untis-client';
+
+import { readSchoolDay } from './school-days';
+import { formatDateForApi } from '@/lib/utils';
 
 const META_RESPONSE_MESSAGE =
   'No substitution data found. Only configuration returned.';
@@ -131,26 +131,87 @@ function checkRateLimit(ip: string) {
 }
 
 const cacheControlHeader = `public, max-age=${RESPONSE_CACHE_MAX_AGE_SECONDS}, s-maxage=${RESPONSE_CACHE_MAX_AGE_SECONDS}, stale-while-revalidate=${RESPONSE_CACHE_SWR_SECONDS}`;
-function hasSubstitutionPayload(data: unknown): data is WebUntisResponse {
-  if (!data || typeof data !== 'object') {
-    return false;
+// Aliases contain only date keys. Plans always live under their returned date.
+const aliases = new Map<string, { date: number; timestamp: number }>();
+async function lookup(school: string, anchor: number, offset = 0) {
+  const key = `${school}:${anchor}:${offset}`;
+  const alias = aliases.get(key);
+  const cached = alias && responseCache.get(`${school}:${alias.date}`);
+  const now = Date.now();
+  if (
+    alias &&
+    cached &&
+    cached.data.type === 'substitution' &&
+    now - alias.timestamp < RESPONSE_CACHE_TTL_MS
+  )
+    return { data: cached.data, stale: false };
+  try {
+    if (cached?.retryAt && now < cached.retryAt)
+      throw new UntisUpstreamError('Cooling down', { retryable: true });
+    const day = await readSchoolDay(anchor, offset);
+    if (!day) return null;
+    if (day.status === 'import')
+      throw new UntisUpstreamError('Import in progress', {
+        retryable: true,
+        code: 'IMPORT',
+      });
+    const data: SubstitutionApiSuccessResponse = {
+      type: 'substitution',
+      date: day.date,
+      rows: day.rows,
+      lastUpdate: day.lastUpdate,
+    };
+    const timestamp = Date.now();
+    responseCache.set(`${school}:${day.date}`, { timestamp, data });
+    aliases.set(key, { date: day.date, timestamp });
+    if (aliases.size > RESPONSE_CACHE_MAX_ENTRIES)
+      aliases.delete(aliases.keys().next().value!);
+    return { data, stale: false };
+  } catch (error) {
+    if (error instanceof UntisUpstreamError && error.code === 'IMPORT')
+      throw error;
+    if (
+      !alias ||
+      !cached ||
+      cached.data.type !== 'substitution' ||
+      Date.now() - alias.timestamp > RESPONSE_CACHE_STALE_IF_ERROR_TTL_MS
+    )
+      throw error;
+    if (!cached.retryAt || cached.retryAt <= Date.now())
+      cached.retryAt = Date.now() + UPSTREAM_FAILURE_COOLDOWN_MS;
+    return { data: cached.data, stale: true };
   }
-
-  const payload = (data as WebUntisResponse).payload;
-  return Boolean(
-    payload && typeof payload === 'object' && Array.isArray(payload.rows)
-  );
 }
 
-const createStaleResponse = (data: SubstitutionApiResponse) =>
-  NextResponse.json(data, {
-    headers: {
-      'Cache-Control': 'no-store',
-      'X-Data-Source': 'stale-cache',
-    },
-  });
+// Slow offsets may still populate the shared cache, but must never consume
+// the dashboard's remaining eight-second initial-render budget.
+async function neighbour(
+  school: string,
+  anchor: number,
+  offset: number,
+  startedAt: number
+) {
+  const budget = Math.min(1500, 7500 - (Date.now() - startedAt));
+  if (budget <= 0) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      lookup(school, anchor, offset),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), budget);
+      }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
-export async function getSubstitutionResponse(req: NextRequest) {
+export async function getSubstitutionResponse(
+  req: NextRequest,
+  dashboard = false
+) {
   const startedAt = Date.now();
   const distinctId = getDistinctId(req);
   const clientIp = getClientIp(req);
@@ -254,123 +315,114 @@ export async function getSubstitutionResponse(req: NextRequest) {
       });
     }
 
-    const requestedDate = parseDateParam(String(numeric));
-    if (!requestedDate || !isSubstitutionDateAllowed(requestedDate)) {
-      return NextResponse.json(
-        {
-          error:
-            'Vertretungen sind nur für die zwei vergangenen und die zwei nächsten Schultage verfügbar (Montag bis Freitag).',
-        },
+    const invalid = () =>
+      NextResponse.json(
+        { error: 'Datum außerhalb der verfügbaren Schultage.' },
         { status: 400, headers: { 'Cache-Control': 'no-store' } }
       );
-    }
-
-    const schoolName = resolveSchoolName();
-    const baseUrl = resolveBaseUrl(schoolName);
-    const substitutionUrl = buildSubstitutionUrl(baseUrl, schoolName);
-
-    const cacheKey = `${schoolName}:${numeric}`;
-    const cached = responseCache.get(cacheKey);
-    if (cached && Date.now() - cached.timestamp < RESPONSE_CACHE_TTL_MS) {
-      return NextResponse.json(cached.data, {
-        headers: {
-          'Cache-Control': 'no-store',
-        },
-      });
-    }
-
-    if (cached?.retryAt && Date.now() < cached.retryAt) {
-      return createStaleResponse(cached.data);
-    }
-
-    let rawData: WebUntisResponse;
-    try {
-      rawData = await requestUntisSubstitutionData(
-        substitutionUrl,
-        buildUntisRequestPayload(numeric, schoolName)
-      );
-    } catch (upstreamError) {
-      const staleCached = responseCache.get(cacheKey);
-      if (staleCached && Date.now() - staleCached.timestamp <= RESPONSE_CACHE_STALE_IF_ERROR_TTL_MS) {
-        console.warn(
-          'Serving stale substitution cache after upstream failure',
-          {
-            date: numeric,
-          }
-        );
-
-        staleCached.retryAt = Date.now() + UPSTREAM_FAILURE_COOLDOWN_MS;
-        return createStaleResponse(staleCached.data);
-      }
-
-      throw upstreamError;
-    }
-
-    if (hasSubstitutionPayload(rawData)) {
-      const payloadData = rawData.payload!;
-      const responsePayload: SubstitutionApiResponse = {
-        type: 'substitution',
-        date: payloadData.date ?? numeric,
-        rows: payloadData.rows ?? [],
-        lastUpdate: payloadData.lastUpdate ?? null,
-      };
-
-      responseCache.set(cacheKey, {
-        timestamp: Date.now(),
-        data: responsePayload,
-      });
-      pruneResponseCache(Date.now());
-
-      void captureServerEvent(
-        ANALYTICS_EVENTS.API_SUBSTITUTIONS_SUCCESS,
-        distinctId,
+    if (
+      !parseDateParam(String(numeric)) ||
+      (req.nextUrl.searchParams.has('date') &&
+        !parseDateParam(req.nextUrl.searchParams.get('date')))
+    )
+      return invalid();
+    const today = Number(
+      formatDateForApi(getSubstitutionDateRange(new Date(startedAt)).today)
+    );
+    const school = resolveSchoolName();
+    const base = await lookup(school, today);
+    if (!base)
+      return NextResponse.json(
         {
-          date: payloadData.date ?? numeric,
-          row_count: responsePayload.rows.length,
-          duration_ms: Date.now() - startedAt,
-        }
-      );
-
-      return NextResponse.json(responsePayload, {
-        headers: {
-          'Cache-Control': 'no-store',
+          type: 'meta',
+          date: today,
+          schoolName: school,
+          message: META_RESPONSE_MESSAGE,
         },
-      });
+        { headers: { 'Cache-Control': 'no-store' } }
+      );
+    let selected = base;
+    let schoolDays: number[] | undefined;
+    let calendarIncomplete = false;
+    let stale = base.stale;
+    if (
+      dashboard ||
+      numeric !== today ||
+      req.nextUrl.searchParams.get('window') === '1'
+    ) {
+      const anchor = base.data.date;
+      const [older, previous, next, last] = await Promise.all(
+        [-2, -1, 1, 2].map((offset) =>
+          neighbour(school, anchor, offset, startedAt)
+        )
+      );
+      // Keep independent successes. Inconsistent pairs cannot prove either offset.
+      const pastConflict =
+        older && previous && older.data.date >= previous.data.date;
+      const futureConflict = next && last && next.data.date >= last.data.date;
+      const days = [
+        ...(pastConflict ? [] : [older, previous]),
+        base,
+        ...(futureConflict ? [] : [next, last]),
+      ].filter((day) => day !== null);
+      schoolDays = days.map((day) => day.data.date);
+      calendarIncomplete = days.length !== 5;
+      if (calendarIncomplete) {
+        // Only today's lookup proves the gap up to the base. Missing offsets
+        // are unknown, never evidence of another holiday.
+        const exact = days.find((day) => day.data.date === numeric);
+        if (!exact && (numeric < today || numeric > anchor)) {
+          return NextResponse.json(
+            {
+              date: numeric,
+              schoolDays,
+              calendarIncomplete,
+              error: 'Der Plan für diesen Tag ist momentan nicht verfügbar.',
+            },
+            { status: 503, headers: { 'Cache-Control': 'no-store' } }
+          );
+        }
+        selected = exact ?? base;
+      } else {
+        const end = days[days.length - 1];
+        if (
+          !dashboard &&
+          ((numeric < schoolDays[0] && numeric < today) ||
+            numeric > end.data.date)
+        )
+          return invalid();
+        selected = days.find((day) => day.data.date >= numeric) ?? end;
+      }
+      stale = days.some((day) => day.stale);
     }
-
-    console.warn('WebUntis returned metadata without substitution payload', {
-      date: numeric,
-    });
-
-    const responsePayload: SubstitutionApiResponse = {
-      type: 'meta',
-      date: numeric,
-      schoolName,
-      message: META_RESPONSE_MESSAGE,
-    };
-
-    responseCache.set(cacheKey, {
-      timestamp: Date.now(),
-      data: responsePayload,
-    });
-    pruneResponseCache(Date.now());
-
+    const data = selected.data;
     void captureServerEvent(
-      ANALYTICS_EVENTS.API_SUBSTITUTIONS_META,
+      ANALYTICS_EVENTS.API_SUBSTITUTIONS_SUCCESS,
       distinctId,
       {
-        date: numeric,
+        date: data.date,
+        row_count: data.rows.length,
         duration_ms: Date.now() - startedAt,
       }
     );
-
-    return NextResponse.json(responsePayload, {
-      headers: {
-        'Cache-Control': 'no-store',
+    return NextResponse.json(
+      {
+        ...data,
+        schoolDays,
+        ...(calendarIncomplete ? { calendarIncomplete } : {}),
       },
-    });
+      {
+        headers: {
+          'Cache-Control': 'no-store',
+          ...(stale ? { 'X-Data-Source': 'stale-cache' } : {}),
+        },
+      }
+    );
   } catch (error) {
-    console.error('Failed to fetch WebUntis substitution data', error);
+    console.error(
+      'Failed to fetch WebUntis substitution data',
+      error instanceof UntisUpstreamError ? error.code : 'unknown'
+    );
 
     void captureServerEvent(
       ANALYTICS_EVENTS.API_SUBSTITUTIONS_ERROR,

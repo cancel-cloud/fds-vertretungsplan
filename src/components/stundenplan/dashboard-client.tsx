@@ -31,7 +31,7 @@ import {
   isDemoDateAllowed,
 } from '@/lib/demo-config';
 
-const FUTURE_LIMIT_NOTICE = 'Auf Wunsch der Lehrkräfte ist die Vorschau auf die nächsten zwei Schultage begrenzt.';
+const FUTURE_LIMIT_NOTICE = 'Auf Wunsch der Lehrkräfte zeigt die Vorschau den ersten Schultag ab heute und die zwei folgenden Schultage.';
 
 interface DashboardClientProps {
   initialScope: DashboardScope;
@@ -61,7 +61,14 @@ interface TimetableEntryResponse {
   weekMode: WeekMode;
 }
 
-export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = false, initialSnapshot }: DashboardClientProps) {
+export function DashboardClient(props: DashboardClientProps) {
+  // A server refresh must replace the date selection and its seeded rows together.
+  const snapshot = props.initialSnapshot;
+  const key = snapshot && `${snapshot.todayKey}-${snapshot.schoolDays?.join(',') ?? 'unknown'}`;
+  return <DashboardView key={key} {...props} />;
+}
+
+function DashboardView({ initialScope, isAuthenticated, isDemoMode = false, initialSnapshot }: DashboardClientProps) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -80,7 +87,7 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
 
   const [scope, setScope] = useState<DashboardScope>(isAuthenticated ? initialScope : 'all');
   const [searchQuery, setSearchQuery] = useState(querySearchParam);
-  const [dateRange, setDateRange] = useState(() => getSubstitutionDateRange(initialSnapshot ? new Date(`${initialSnapshot.todayKey.slice(0, 4)}-${initialSnapshot.todayKey.slice(4, 6)}-${initialSnapshot.todayKey.slice(6, 8)}T12:00:00Z`) : undefined));
+  const [dateRange, setDateRange] = useState(() => getSubstitutionDateRange(initialSnapshot ? new Date(`${initialSnapshot.todayKey.slice(0, 4)}-${initialSnapshot.todayKey.slice(4, 6)}-${initialSnapshot.todayKey.slice(6, 8)}T12:00:00Z`) : undefined, initialSnapshot?.schoolDays, initialSnapshot?.calendarIncomplete));
   const [requestedDate, setSelectedDate] = useState<Date>(() =>
     initialSnapshot ? parseDateParam(initialSnapshot.dateKey)! : isDemoMode ? demoAnchorDate : clampSubstitutionDate(queryDate ?? dateRange.today, dateRange)
   );
@@ -89,9 +96,22 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
     [dateRange, isDemoMode, requestedDate]
   );
 
+  const refreshedDay = useRef<string | null>(null);
   useEffect(() => {
     if (isDemoMode) return;
+    // Anchor elapsed time to the server, even when the device is days off.
+    // Ask Next for a new snapshot once per server day, without a document reload.
+    const mountedAt = Date.now();
+    const serverTime = Date.parse(initialSnapshot?.substitutions.fetchedAt ?? '');
     const refresh = () => {
+      if (initialSnapshot) {
+        const estimated = new Date(serverTime + (Date.now() - mountedAt));
+        if (refreshedDay.current !== initialSnapshot.todayKey && Number.isFinite(serverTime) && !isSameDay(dateRange.today, getSubstitutionDateRange(estimated).today)) {
+          refreshedDay.current = initialSnapshot.todayKey;
+          router.refresh();
+        }
+        return;
+      }
       const next = getSubstitutionDateRange();
       setDateRange((previous) => isSameDay(previous.today, next.today) ? previous : next);
     };
@@ -103,7 +123,7 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [isDemoMode]);
+  }, [isDemoMode, initialSnapshot, dateRange.today, router]);
   const skipInitialTimetableLoad = useRef(Boolean(initialSnapshot && initialScope === 'personal' && !initialSnapshot.timetableError));
   const [entries, setEntries] = useState<TimetableMatchEntry[]>(initialSnapshot?.entries ?? []);
   const [user, setUser] = useState<UserData | null>(initialSnapshot?.user ?? null);
@@ -168,7 +188,7 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
   useEffect(() => {
     const fallbackDate = isDemoMode ? demoAnchorDate : fromPush && initialSnapshot ? parseDateParam(initialSnapshot.dateKey)! : dateRange.today;
     const normalizedQueryDate = normalizeToSchoolDay(queryDate ?? fallbackDate, 1);
-    const nextDate = isDemoMode ? clampToDemoDate(normalizedQueryDate) : clampSubstitutionDate(normalizedQueryDate, dateRange);
+    const nextDate = isDemoMode ? clampToDemoDate(normalizedQueryDate) : clampSubstitutionDate(queryDate ?? fallbackDate, dateRange);
     setSelectedDate((previous) => {
       const normalizedPrevious = startOfLocalDay(previous);
       if (normalizedPrevious.getTime() === nextDate.getTime()) {
@@ -435,7 +455,7 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
   const schoolTomorrow = useMemo(() => addSchoolDays(schoolToday, 1), [schoolToday]);
   const schoolAfterTomorrow = useMemo(() => addSchoolDays(schoolToday, 2), [schoolToday]);
   const quickDateStrip = useMemo(
-    () => [schoolToday, schoolTomorrow, schoolAfterTomorrow].filter((date) =>
+    () => dateRange.upcoming ?? [schoolToday, schoolTomorrow, schoolAfterTomorrow].filter((date) =>
       isDemoMode || isSubstitutionDateAllowed(date, dateRange)
     ),
     [dateRange, isDemoMode, schoolToday, schoolTomorrow, schoolAfterTomorrow]
@@ -487,6 +507,18 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
             <p className="text-lg font-medium text-[rgb(var(--color-text))]">{formattedSelectedDate}</p>
           </button>
 
+          {dateRange.incomplete && (
+            <p className="text-sm text-[rgb(var(--color-text-secondary))]">
+              Einige Schultage sind momentan nicht verfügbar.{' '}
+              <button type="button" className="underline" onClick={() => router.refresh()}>Erneut laden</button>
+            </p>
+          )}
+          {dateRange.upcoming?.[0] && !isSameDay(dateRange.today, dateRange.upcoming[0]) && (
+            <p className="text-sm text-[rgb(var(--color-text-secondary))]">
+              Heute ist schulfrei. Der nächste Schultag ist {formatLongDate(dateRange.upcoming[0])}.
+            </p>
+          )}
+
           <div className="motion-enter" style={{ animationDelay: '115ms' }}>
             <SearchInput value={searchQuery} onChange={handleSearchChange} />
           </div>
@@ -527,7 +559,7 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
                 onDateSelect={setDate}
                 minDate={isDemoMode ? demoMinDate : dateRange.minDate}
                 maxDate={isDemoMode ? demoMaxDate : dateRange.maxDate}
-                isDateSelectable={isDemoMode ? isDemoDateAllowed : undefined}
+                isDateSelectable={isDemoMode ? isDemoDateAllowed : (date) => isSubstitutionDateAllowed(date, dateRange)}
                 futureLimitNotice={isDemoMode ? undefined : FUTURE_LIMIT_NOTICE}
               />
             ) : null}
@@ -682,7 +714,7 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
                       </div>
                       <h2 className="text-xl font-semibold text-[rgb(var(--color-text))]">Fehler beim Laden</h2>
                       <p className="mx-auto max-w-lg text-[rgb(var(--color-text-secondary))]">{error}</p>
-                      <Button type="button" onClick={refetch} variant="outline">
+                      <Button type="button" onClick={initialSnapshot?.substitutions.error && !isDemoMode ? () => window.location.reload() : refetch} variant="outline">
                         Erneut versuchen
                       </Button>
                     </div>
@@ -787,7 +819,7 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
               className="w-full"
               minDate={isDemoMode ? demoMinDate : dateRange.minDate}
               maxDate={isDemoMode ? demoMaxDate : dateRange.maxDate}
-              isDateSelectable={isDemoMode ? isDemoDateAllowed : undefined}
+              isDateSelectable={isDemoMode ? isDemoDateAllowed : (date) => isSubstitutionDateAllowed(date, dateRange)}
               futureLimitNotice={isDemoMode ? undefined : FUTURE_LIMIT_NOTICE}
             />
           ) : null}

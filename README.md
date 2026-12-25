@@ -26,6 +26,10 @@ V2 kombiniert:
 
 ---
 
+## Verfügbare Schultage
+
+Startseite und Dashboard öffnen den heutigen Berliner Schultag oder den nächsten Schultag laut WebUntis. Die Schnellansicht umfasst diesen Tag und zwei weitere Schultage, am Wochenende normalerweise Montag bis Mittwoch. Der Kalender bietet auch die letzten zwei verfügbaren Schultage vor Ferien oder Feiertagen an. Ein leerer Plan zählt als Schultag. [Details zur Datumsauswahl](docs/school-days.md)
+
 ## 🏗️ Tech Stack
 
 - **Next.js 16.5.3** (App Router)

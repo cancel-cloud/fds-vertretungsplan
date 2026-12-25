@@ -15,6 +15,8 @@ export interface SubstitutionSnapshot {
 export interface DashboardSnapshot {
   dateKey: string;
   todayKey: string;
+  schoolDays?: number[];
+  calendarIncomplete?: boolean;
   substitutions: SubstitutionSnapshot;
   entries: TimetableMatchEntry[];
   user: AuthUser | null;

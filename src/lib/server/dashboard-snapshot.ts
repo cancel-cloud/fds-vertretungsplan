@@ -94,9 +94,10 @@ export async function loadDashboardSnapshot({
       const response = await Promise.race([
         getSubstitutionResponse(
           new NextRequest(
-            `https://fds.devbrew.dev/api/substitutions?date=${dateKey}`,
+            `https://fds.devbrew.dev/api/substitutions?date=${!demoMode && date ? formatDateForApi(date) : dateKey}`,
             { headers: requestHeaders }
-          )
+          ),
+          true
         ),
         new Promise<never>((_, reject) => {
           timeout = setTimeout(
@@ -111,9 +112,22 @@ export async function loadDashboardSnapshot({
       snapshot.substitutions.isStale =
         response.headers.get('X-Data-Source') === 'stale-cache';
       const payload = await response.json();
+      if (!demoMode && payload.calendarIncomplete && payload.schoolDays?.length) {
+        snapshot.calendarIncomplete = true;
+        snapshot.schoolDays = payload.schoolDays;
+        if (!response.ok && date) {
+          snapshot.dateKey = snapshot.substitutions.dateKey = formatDateForApi(date);
+        }
+      }
       if (response.ok) {
+        if (!demoMode && payload.schoolDays?.includes(payload.date)) {
+          snapshot.schoolDays = payload.schoolDays;
+          snapshot.dateKey = snapshot.substitutions.dateKey = String(
+            payload.date
+          );
+        }
         // Never attribute a different day's upstream response to the selected date.
-        if (String(payload.date) !== dateKey) {
+        if (String(payload.date) !== snapshot.dateKey) {
           snapshot.substitutions.status = 503;
           snapshot.substitutions.error =
             'Die gelieferten Vertretungsdaten gehören zu einem anderen Datum.';
