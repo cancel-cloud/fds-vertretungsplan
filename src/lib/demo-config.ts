@@ -1,4 +1,4 @@
-import { startOfLocalDay } from '@/lib/date-utils';
+import { startOfLocalDay } from './date-utils';
 
 const DEMO_MODE_VALUE = 'demo';
 
