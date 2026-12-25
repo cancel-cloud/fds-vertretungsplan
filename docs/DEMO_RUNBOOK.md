@@ -31,7 +31,8 @@ When `APP_MODE=demo` is enabled:
 7. Demo scheduler commands are available:
    - `npm run demo:scheduler:start`
    - `npm run demo:scheduler:stop`
-8. Scheduler behavior:
+8. Before starting or stopping the demo scheduler, verify the account, destination and label. Both commands prefer `DEMO_*` settings and fall back to base settings regardless of `APP_MODE`. Stopping deletes the matching schedule.
+9. Scheduler behavior:
    - Interval: every 60 seconds.
    - Immediate kickoff message: after ~10 seconds.
    - Uses summary dispatch (`force=1&sendUnchanged=1`).
@@ -109,20 +110,19 @@ DEMO_QSTASH_CRON=* * * * *
 
 ## Local Setup (First Time)
 
-1. Install dependencies:
+1. Use Node.js 22.22.2+ on 22.x, 24.15+ on 24.x, or 26+. Install dependencies:
 
 ```bash
-npm install
+npm ci
 ```
 
-2. Generate Prisma client and apply schema changes to demo DB:
+2. After each fresh checkout, generate the Prisma 7 client before development, tests or type checking. Both commands below load `.env.local`. Check the database target before applying the schema. With `APP_MODE=demo`, a blank or missing `DEMO_DATABASE_URL` falls back to `DATABASE_URL`.
 
 ```bash
 npm run prisma:generate
+# Only when the verified demo database needs the schema
 npm run prisma:push
 ```
-
-In `APP_MODE=demo`, these commands automatically use `DEMO_DATABASE_URL`.
 
 3. Start app:
 
@@ -175,7 +175,7 @@ npm run demo:scheduler:stop
 2. Run:
 
 ```bash
-npm run prisma:push
+npm run prisma:generate
 npm run lint
 npm run test:run
 ```
