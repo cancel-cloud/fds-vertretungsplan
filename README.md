@@ -82,7 +82,7 @@ QSTASH_TOKEN=
 QSTASH_CURRENT_SIGNING_KEY=
 QSTASH_NEXT_SIGNING_KEY=
 QSTASH_URL=https://qstash.upstash.io
-QSTASH_CRON=*/15 * * * *
+QSTASH_CRON="CRON_TZ=Europe/Berlin */15 6-19 * * 1-5"
 QSTASH_SCHEDULE_LABEL=fds-dispatch-v1
 APP_BASE_URL=https://your-domain.example
 QSTASH_EXPECTED_URL=

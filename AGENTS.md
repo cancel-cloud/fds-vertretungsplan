@@ -25,7 +25,7 @@ Configuration files are at the repo root (`next.config.ts`, `vitest.config.ts`, 
 - `npm run prisma:push`: push Prisma schema to the configured database from `.env.local`; uses the same demo-aware `DEMO_DATABASE_URL` fallback behavior as `prisma:generate` when `APP_MODE=demo`.
 - `npm run qstash:schedule`: (re)create the Upstash QStash dispatch schedule after first deploy or config changes (uses demo-aware `DEMO_*` fallbacks in demo mode).
 - `npm run demo:scheduler:start` / `npm run demo:scheduler:stop`: start/stop the demo dispatch scheduler; `start` also sends a delayed kickoff dispatch and both commands accept `DEMO_*` env vars with base-var fallback.
-- QStash scheduler defaults: production `QSTASH_CRON` defaults to `*/15 * * * *`; demo defaults to `* * * * *` unless overridden.
+- QStash scheduler defaults: production `QSTASH_CRON` defaults to `CRON_TZ=Europe/Berlin */15 6-19 * * 1-5` (the push window); demo defaults to `* * * * *` unless overridden.
 - QStash auth/env requirements: provide `APP_BASE_URL`, `QSTASH_TOKEN`, and `PUSH_CRON_SECRET` (or `CRON_SECRET`) plus demo equivalents (`DEMO_*`) when running in demo mode.
 
 ## Coding Style & Naming Conventions
