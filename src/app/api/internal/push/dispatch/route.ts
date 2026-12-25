@@ -15,9 +15,12 @@ import { UntisUpstreamError } from '@/lib/untis-client';
 import { verifyQstashSignature } from '@/lib/qstash';
 import { isDemoMode, resolveDemoAwareEnv } from '@/lib/demo-config';
 import { removePushSubscriptionsForUser } from '@/lib/push-service';
+import { forEachWithConcurrency } from '@/lib/concurrency';
 import { LessonDuration } from '@/types/user-system';
 
 const TIMEZONE = process.env.APP_TIMEZONE ?? 'Europe/Berlin';
+// Leave headroom for other requests in the default ten-connection pool.
+const USER_CONCURRENCY = 8;
 
 const getZonedDate = (source: Date): Date => {
   const formatter = new Intl.DateTimeFormat('en-CA', {
@@ -153,9 +156,24 @@ async function runDispatch(req: NextRequest) {
         some: {},
       },
     },
-    include: {
-      timetableEntries: true,
-      pushSubscriptions: true,
+    select: {
+      id: true,
+      notificationLookaheadSchoolDays: true,
+      timetableEntries: {
+        select: {
+          id: true,
+          weekday: true,
+          startPeriod: true,
+          duration: true,
+          subjectCode: true,
+          teacherCode: true,
+          room: true,
+          weekMode: true,
+        },
+      },
+      pushSubscriptions: {
+        select: { endpoint: true, p256dh: true, auth: true },
+      },
     },
   });
 
@@ -333,19 +351,24 @@ async function runDispatch(req: NextRequest) {
   let skippedUnchanged = 0;
   let skippedNoEligibleDevice = 0;
 
-  for (const user of users) {
+  const eligibleUsers = users.filter(
+    (user) => availableDays(user.notificationLookaheadSchoolDays).length > 0
+  );
+  const notificationStates = eligibleUsers.length === 0 ? [] : await prisma.notificationState.findMany({
+    where: {
+      userId: { in: eligibleUsers.map((user) => user.id) },
+      targetDate: { in: [...substitutionsByDate.keys()] },
+    },
+    select: { userId: true, targetDate: true, lastFingerprint: true },
+  });
+  const fingerprintByUserDate = new Map(
+    notificationStates.map((state) => [`${state.userId}:${state.targetDate}`, state.lastFingerprint])
+  );
+
+  await forEachWithConcurrency(eligibleUsers, USER_CONCURRENCY, async (user) => {
     const entries = toTimetableMatchEntries(user.timetableEntries);
 
     const lookaheadDays = availableDays(user.notificationLookaheadSchoolDays);
-    if (lookaheadDays.length === 0) continue;
-    const targetDateNumbers = lookaheadDays.map((day) => day.dateNumber);
-    const notificationStates = await prisma.notificationState.findMany({
-      where: {
-        userId: user.id,
-        targetDate: { in: targetDateNumbers },
-      },
-    });
-    const stateByDate = new Map(notificationStates.map((state) => [state.targetDate, state]));
     let userWasTouched = false;
 
     for (const { dayDate, dateNumber, substitutions } of lookaheadDays) {
@@ -354,10 +377,10 @@ async function runDispatch(req: NextRequest) {
       const currentMatchCount = keys.length;
       const currentFingerprint =
         currentMatchCount > 0 ? buildNotificationFingerprint(user.id, dateNumber, keys) : null;
-      const previousState = stateByDate.get(dateNumber) ?? null;
+      const previousFingerprint = fingerprintByUserDate.get(`${user.id}:${dateNumber}`) ?? null;
 
       const action = resolveNotificationDeltaAction(
-        previousState?.lastFingerprint ?? null,
+        previousFingerprint,
         currentFingerprint,
         currentMatchCount
       );
@@ -464,7 +487,7 @@ async function runDispatch(req: NextRequest) {
         });
       }
     }
-  }
+  });
 
   return NextResponse.json({
     ok: true,

@@ -298,7 +298,7 @@ describe('api/internal/push/dispatch route', () => {
 
   it('clears prior state for a genuinely empty day with the requested date', async () => {
     userFindManyMock.mockResolvedValue([createMondayOnlyUser()]);
-    notificationStateFindManyMock.mockResolvedValue([{ targetDate: 20260217, lastFingerprint: 'old' }]);
+    notificationStateFindManyMock.mockResolvedValue([{ userId: 'user-mon', targetDate: 20260217, lastFingerprint: 'old' }]);
     const { POST } = await mockDays((date) => Response.json({ payload: { date, rows: [] } }));
     expect((await POST(createRequest(''))).status).toBe(200);
     expect(notificationStateDeleteManyMock).toHaveBeenCalledWith({
@@ -478,6 +478,71 @@ describe('api/internal/push/dispatch route', () => {
     expect(body.skippedUnchanged).toBe(2);
     expect(sendPushMessageMock).not.toHaveBeenCalled();
     expect(notificationStateFindManyMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('excludes users with only skipped days from delta reconciliation', async () => {
+    userFindManyMock.mockResolvedValue([createMondayOnlyUser(), createUser()]);
+    const { POST } = await mockDays((date) => Response.json({
+      payload: { date: date === 20260217 ? 20270113 : date, rows: [createRow('MAT', 'ABC')] },
+    }));
+    expect((await POST(createRequest(''))).status).toBe(200);
+    expect(notificationStateFindManyMock.mock.calls[0][0].where).toEqual({
+      userId: { in: ['user-1'] }, targetDate: { in: [20260218] },
+    });
+    expect(notificationStateUpsertMock).toHaveBeenCalledTimes(1);
+    expect(notificationStateDeleteManyMock).not.toHaveBeenCalled();
+  });
+
+  it('finishes other users before a failed run retries without resending their days', async () => {
+    userFindManyMock.mockResolvedValue(
+      Array.from({ length: 15 }, (_, i) => ({ ...createUser(), id: String(i) }))
+    );
+    const { POST } = await mockDays((date) => Response.json({
+      payload: { date, rows: [createRow('MAT', 'ABC')] },
+    }));
+    sendPushMessageMock.mockRejectedValueOnce(new Error('delivery failed'));
+    await expect(POST(createRequest(''))).rejects.toThrow('delivery failed');
+    const saved = notificationStateUpsertMock.mock.calls.map(([args]) => args.create);
+    expect(saved).toHaveLength(28);
+    expect(saved.filter((row) => row.userId === '14').map((row) => row.targetDate))
+      .toEqual([20260217, 20260218]);
+    notificationStateFindManyMock.mockResolvedValue(saved);
+    sendPushMessageMock.mockClear();
+    expect((await POST(createRequest(''))).status).toBe(200);
+    expect(sendPushMessageMock).toHaveBeenCalledTimes(2);
+    expect(notificationStateUpsertMock.mock.lastCall?.[0].create.userId).toBe('0');
+  });
+
+  it('loads notification state once and keeps delta decisions per user', async () => {
+    const userCount = 25;
+    userFindManyMock.mockResolvedValue(
+      Array.from({ length: userCount }, (_, index) => ({ ...createUser(), id: `user-${index}` }))
+    );
+    fetchUntisRowsMock.mockImplementation(async (date: Date) => ({
+      status: 'ready',
+      date: date.getFullYear() * 10000 + (date.getMonth() + 1) * 100 + date.getDate(),
+      rows: [createRow('MAT', 'ABC')],
+    }));
+
+    const { POST } = await import('@/app/api/internal/push/dispatch/route');
+    const first = await (await POST(createRequest('?force=1'))).json();
+
+    expect(first.usersTouched).toBe(userCount);
+    expect(first.notificationsSent).toBe(userCount * 2);
+    expect(notificationStateFindManyMock).toHaveBeenCalledTimes(1);
+
+    // Everyone but user-0 has already received the current fingerprints.
+    const savedStates = notificationStateUpsertMock.mock.calls
+      .map(([args]) => args.create)
+      .filter((state) => state.userId !== 'user-0');
+    notificationStateFindManyMock.mockResolvedValue(savedStates);
+    sendPushMessageMock.mockClear();
+
+    const second = await (await POST(createRequest('?force=1'))).json();
+
+    expect(second.usersTouched).toBe(1);
+    expect(second.skippedUnchanged).toBe((userCount - 1) * 2);
+    expect(sendPushMessageMock).toHaveBeenCalledTimes(2);
   });
 
   it('rejects GET requests with method not allowed', async () => {
