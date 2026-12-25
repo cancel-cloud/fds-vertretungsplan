@@ -42,4 +42,11 @@ next-env.d.ts
 .ai/
 DevCommands.txt
 .idea
-./tmp/
+/tmp/
+
+# local tool output
+.projectatlas/
+.playwright-mcp/
+.venv*/
+.worktrees/
+.codex-worktrees/

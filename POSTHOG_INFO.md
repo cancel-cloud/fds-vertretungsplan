@@ -99,8 +99,6 @@ Source of truth:
 
 - `api_substitutions_rate_limited`
   - Properties: `retry_after_seconds`, `ip_hash_source`
-- `api_substitutions_cache_hit`
-  - Properties: `date`, `duration_ms`
 - `api_substitutions_success`
   - Properties: `date`, `row_count`, `duration_ms`
 - `api_substitutions_meta`
