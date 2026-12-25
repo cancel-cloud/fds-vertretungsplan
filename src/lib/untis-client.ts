@@ -1,3 +1,4 @@
+import { isSchoolDay, parseDateParam } from '@/lib/date-utils';
 import { WebUntisRequest, WebUntisResponse, WebUntisSubstitutionRow } from '@/types';
 import { buildSubstitutionUrl, resolveBaseUrl, resolveSchoolName } from '@/app/api/substitutions/route-utils';
 import { getDemoRowsForDate, getStoredDemoDataset } from '@/lib/demo-substitutions';
@@ -285,7 +286,7 @@ async function fetchUntisSubstitutionData(
 
 type UntisDay =
   | { status: 'ready'; date: number; rows: WebUntisSubstitutionRow[] }
-  | { status: 'differentDate' | 'importInProgress'; date: number };
+  | { status: 'importInProgress'; date: number };
 
 export async function fetchUntisRowsForDate(date: Date): Promise<UntisDay> {
   const numericDate = toUntisDateNumber(date);
@@ -307,21 +308,49 @@ export async function fetchUntisRowsForDate(date: Date): Promise<UntisDay> {
     };
   }
 
-  const schoolName = resolveSchoolName();
-  const baseUrl = resolveBaseUrl(schoolName);
-  const url = buildSubstitutionUrl(baseUrl, schoolName);
-  const rawData = await requestUntisSubstitutionData(url, buildUntisRequestPayload(numericDate, schoolName));
+  const day = await readSchoolDay(numericDate);
+  if (!day) throw new UntisUpstreamError('Missing WebUntis payload', { code: 'INVALID_DAY' });
+  if (day.status === 'import') return { status: 'importInProgress', date: numericDate };
+  return { status: 'ready', date: day.date, rows: day.rows };
+}
 
-  const payload = rawData.payload;
-  if (payload?.importInProgress === true) {
-    return { status: 'importInProgress', date: numericDate };
-  }
-  if (!payload || !Number.isInteger(payload.date) || !Array.isArray(payload.rows)) {
-    throw new UntisUpstreamError('Missing or invalid WebUntis day payload.', { code: 'INVALID_DAY' });
-  }
-  if (payload.date !== numericDate) {
-    return { status: 'differentDate', date: numericDate };
-  }
+export function schoolDate(value: number) {
+  const date = Number.isInteger(value) && parseDateParam(String(value));
+  if (!date || !isSchoolDay(date))
+    throw new UntisUpstreamError('Invalid school date', {
+      code: 'INVALID_DAY',
+      retryable: true,
+    });
+  return date;
+}
 
-  return { status: 'ready', date: numericDate, rows: payload.rows };
+// WebUntis offsets count school days relative to the resolved base. Never
+// forward a visitor's offset to the monitor or infer a holiday from row count.
+export async function readSchoolDay(anchor: number, offset = 0) {
+  const school = resolveSchoolName();
+  const { payload } = await requestUntisSubstitutionData(
+    buildSubstitutionUrl(resolveBaseUrl(school), school),
+    {
+      ...buildUntisRequestPayload(anchor, school),
+      dateOffset: offset,
+    }
+  );
+  if (!payload) return null;
+  if (payload.importInProgress) return { status: 'import' as const };
+  const { date, rows, lastUpdate } = payload;
+  schoolDate(date);
+  if (
+    !Array.isArray(rows) ||
+    (offset < 0 ? date >= anchor : offset > 0 ? date <= anchor : date < anchor)
+  )
+    throw new UntisUpstreamError('Invalid day payload', {
+      code: 'INVALID_DAY',
+      retryable: true,
+    });
+  return {
+    status: 'ready' as const,
+    date,
+    rows,
+    lastUpdate: lastUpdate ?? null,
+  };
 }

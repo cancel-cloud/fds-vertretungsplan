@@ -1,6 +1,9 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useCallback } from 'react';
+import { getSubstitutionDateRange } from '@/lib/substitution-date-range';
+import { addSchoolDays, parseDateParam } from '@/lib/date-utils';
 import { formatDateForApi } from '@/lib/utils';
 import { processApiResponse } from '@/lib/data-processing';
 import { findRelevantSubstitutions, TimetableMatchEntry } from '@/lib/schedule-matching';
@@ -12,6 +15,8 @@ interface UseSubstitutionPollingOptions {
   userId: string | null;
   entries: TimetableMatchEntry[];
   enabled: boolean;
+  demoMode?: boolean;
+  lookahead?: number;
 }
 
 async function hashFingerprint(input: string): Promise<string> {
@@ -21,14 +26,16 @@ async function hashFingerprint(input: string): Promise<string> {
   return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-function buildMatchKey(match: { substitution: { hours: string; subject: string; teacher: string; type: string } }): string {
+function buildMatchKey(match: {
+  substitution: { hours: string; subject: string; teacher: string; type: string };
+}): string {
   return `${match.substitution.hours}|${match.substitution.subject}|${match.substitution.teacher}|${match.substitution.type}`;
 }
 
 async function fetchSubstitutionsForDate(date: Date): Promise<SubstitutionApiResponse | null> {
   try {
     const response = await fetch(`/api/substitutions?date=${formatDateForApi(date)}`);
-    if (!response.ok) {
+    if (!response.ok || response.headers.get('X-Data-Source') === 'stale-cache') {
       return null;
     }
     return (await response.json()) as SubstitutionApiResponse;
@@ -37,7 +44,14 @@ async function fetchSubstitutionsForDate(date: Date): Promise<SubstitutionApiRes
   }
 }
 
-export function useSubstitutionPolling({ userId, entries, enabled }: UseSubstitutionPollingOptions) {
+export function useSubstitutionPolling({
+  userId,
+  entries,
+  enabled,
+  demoMode = false,
+  lookahead = 1,
+}: UseSubstitutionPollingOptions) {
+  const router = useRouter();
   const notifiedFingerprintsRef = useRef(new Set<string>());
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -50,20 +64,21 @@ export function useSubstitutionPolling({ userId, entries, enabled }: UseSubstitu
       return;
     }
 
-    const today = new Date();
-    const tomorrow = new Date();
-    tomorrow.setDate(today.getDate() + 1);
-
-    const dates = [
-      { date: today, dateNumber: formatDateForApi(today) },
-      { date: tomorrow, dateNumber: formatDateForApi(tomorrow) },
-    ];
-
-    for (const { date, dateNumber } of dates) {
-      const apiResponse = await fetchSubstitutionsForDate(date);
+    const today = demoMode ? new Date() : getSubstitutionDateRange().today;
+    const limit = demoMode ? 1 : lookahead === 2 ? 2 : 1;
+    for (let offset = 0; offset <= limit; offset++) {
+      const expected = demoMode ? new Date(today) : addSchoolDays(today, offset);
+      if (demoMode) expected.setDate(today.getDate() + offset);
+      const apiResponse = await fetchSubstitutionsForDate(expected);
       if (!apiResponse || apiResponse.type !== 'substitution') {
-        continue;
+        if (demoMode) continue;
+        return;
       }
+      const dateNumber = String(apiResponse.date);
+      const date = parseDateParam(dateNumber);
+      // A forward jump skips a weekday. Neither today nor the remainder
+      // of this horizon is due across that break.
+      if (!date || dateNumber !== formatDateForApi(expected)) return;
 
       const substitutions = processApiResponse(apiResponse.rows);
       const matches = findRelevantSubstitutions(substitutions, entries, date);
@@ -90,12 +105,16 @@ export function useSubstitutionPolling({ userId, entries, enabled }: UseSubstitu
 
       const tag = `fds-sub-${dateNumber}-${fingerprint.slice(0, 8)}`;
 
-      new Notification(`FDS Stundenplan · ${titleDate}`, {
+      const notification = new Notification(`FDS Stundenplan · ${titleDate}`, {
         body: `${matches.length} Änderung(en) betreffen deinen Stundenplan.`,
         tag,
       });
+      notification.onclick = () => {
+        window.focus();
+        router.push(`/stundenplan/dashboard?date=${dateNumber}`);
+      };
     }
-  }, [userId, entries, enabled]);
+  }, [userId, entries, enabled, demoMode, lookahead, router]);
 
   useEffect(() => {
     if (!enabled) {

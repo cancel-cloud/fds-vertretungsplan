@@ -187,6 +187,8 @@ curl -X POST "https://your-domain.example/api/internal/push/dispatch?force=1&use
   -H "Authorization: Bearer <PUSH_CRON_SECRET>"
 ```
 
+- An schulfreien Tagen bleibt der Versand aus. Der letzte Schultag vor einem freien Wochentag kündigt keine Änderungen hinter dieser Pause an. Ein normales Wochenende unterbricht die Vorschau nicht.
+- Am ersten Schultag nach der Pause wird zusätzlich der heutige Plan geprüft. Danach gilt wieder die Vorschau auf ein oder zwei kommende Schultage. Die optionale Vordergrundprüfung berücksichtigt heute und dieselbe Vorschau.
 - Standardmäßig löst nur ein neuer oder geänderter Satz relevanter Treffer pro Schultag eine Push-Nachricht aus.
 - `sendUnchanged=1` sendet auch bei unveränderten Treffern. Tage ohne Treffer bleiben stumm.
 - `force=1` überspringt das Versandzeitfenster.

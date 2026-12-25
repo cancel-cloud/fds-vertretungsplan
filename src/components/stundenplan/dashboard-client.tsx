@@ -356,6 +356,8 @@ function DashboardView({ initialScope, isAuthenticated, isDemoMode = false, init
     userId: user?.id ?? null,
     entries,
     enabled: pollingEnabled,
+    demoMode: isDemoMode,
+    lookahead: user?.notificationLookaheadSchoolDays,
   });
 
   const relevantMatches = useMemo(

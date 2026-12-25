@@ -23,9 +23,7 @@ import {
   getDemoRowsForDate,
   getStoredDemoDataset,
 } from '@/lib/demo-substitutions';
-import { UntisUpstreamError } from '@/lib/untis-client';
-
-import { readSchoolDay } from './school-days';
+import { readSchoolDay, UntisUpstreamError } from '@/lib/untis-client';
 import { formatDateForApi } from '@/lib/utils';
 
 const META_RESPONSE_MESSAGE =
