@@ -262,15 +262,6 @@ export async function getSubstitutionResponse(req: NextRequest) {
     const cacheKey = `${schoolName}:${numeric}`;
     const cached = responseCache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < RESPONSE_CACHE_TTL_MS) {
-      void captureServerEvent(
-        ANALYTICS_EVENTS.API_SUBSTITUTIONS_CACHE_HIT,
-        distinctId,
-        {
-          date: numeric,
-          duration_ms: Date.now() - startedAt,
-        }
-      );
-
       return NextResponse.json(cached.data, {
         headers: {
           'Cache-Control': 'no-store',
