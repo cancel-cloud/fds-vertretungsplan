@@ -66,7 +66,7 @@ describe('untis client', () => {
     const result = await fetchUntisRowsForDate(new Date('2026-02-16T12:00:00.000Z'));
 
     expect(result.date).toBe(20260216);
-    expect(result.rows).toHaveLength(1);
+    expect(result).toMatchObject({ status: 'ready', rows: [expect.anything()] });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

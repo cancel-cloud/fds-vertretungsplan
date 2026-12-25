@@ -1,4 +1,4 @@
-import { TeacherDirectory, TimetableEntry, TimetablePreset, User } from '@prisma/client';
+import type { TeacherDirectory, TimetableEntry, TimetablePreset, User } from '@/generated/prisma/client';
 import {
   AdminUserListItem,
   AdminUserNotificationStats,

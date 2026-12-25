@@ -1,4 +1,4 @@
-import { User } from '@prisma/client';
+import type { User } from '@/generated/prisma/client';
 import { redirect } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth/guards';
 import { prisma } from '@/lib/prisma';

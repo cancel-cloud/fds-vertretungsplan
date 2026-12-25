@@ -106,6 +106,74 @@ describe('api/substitutions route', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('shares one upstream request between concurrent cache misses', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return new Response(JSON.stringify({ payload: { date: 20250210, rows: [] } }), {
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { GET } = await import('@/app/api/substitutions/route');
+    const responses = await Promise.all(
+      Array.from({ length: 5 }, () => GET(new NextRequest('http://localhost/api/substitutions?date=20250210')))
+    );
+
+    expect(responses.map((response) => response.status)).toEqual([200, 200, 200, 200, 200]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('pauses upstream retries while serving stale data, then recovers', async () => {
+    const createSuccess = () =>
+      new Response(JSON.stringify({ payload: { date: 20250210, rows: [] } }), {
+        headers: { 'content-type': 'application/json' },
+      });
+    const fetchMock = vi.fn().mockImplementation(async () => createSuccess());
+    vi.stubGlobal('fetch', fetchMock);
+    const { GET } = await import('@/app/api/substitutions/route');
+    const request = () => GET(new NextRequest('http://localhost/api/substitutions?date=20250210'));
+    await request();
+
+    fetchMock.mockImplementation(async () => new Response('{}', { status: 400 }));
+    vi.setSystemTime(new Date('2025-02-10T12:00:31Z'));
+    expect((await request()).headers.get('X-Data-Source')).toBe('stale-cache');
+    expect((await request()).headers.get('X-Data-Source')).toBe('stale-cache');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    fetchMock.mockImplementation(async () => createSuccess());
+    vi.setSystemTime(new Date('2025-02-10T12:01:02Z'));
+    expect((await request()).headers.get('X-Data-Source')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not serve a stale entry that expired during the refresh', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ payload: { date: 20250210, rows: [] } }))
+      .mockImplementationOnce(async () => {
+        vi.setSystemTime(new Date('2025-02-10T12:30:01Z'));
+        return new Response('{}', { status: 400 });
+      });
+    vi.stubGlobal('fetch', fetchMock);
+    const { GET } = await import('@/app/api/substitutions/route');
+    const request = () => GET(new NextRequest('http://localhost/api/substitutions?date=20250210'));
+    expect((await request()).status).toBe(200);
+    vi.setSystemTime(new Date('2025-02-10T12:29:59Z'));
+    expect((await request()).ok).toBe(false);
+  });
+
+  it('retries a timed out upstream request and reports 503', async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new DOMException('timed out', 'TimeoutError'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { GET } = await import('@/app/api/substitutions/route');
+    const response = await GET(new NextRequest('http://localhost/api/substitutions?date=20250210'));
+
+    expect(response.status).toBe(503);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+  });
+
   it('returns meta response without raw upstream config', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ schoolName: 'test-school' }), {
