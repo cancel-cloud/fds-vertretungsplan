@@ -59,9 +59,8 @@ UNTIS_BASE_URL=https://friedrich-dessauer-schule-limburg.webuntis.com
 
 # Auth
 AUTH_SECRET=replace-with-a-long-random-secret
-# Comma-separated allowlist; first entry is bootstrap-first-admin email
-# (required for first registration, otherwise /api/auth/register returns 503 until configured)
-ADMIN_EMAILS=bootstrap-admin@example.com,second-admin@example.com
+# Nur die erste nicht leere Adresse zählt, und nur solange kein Admin existiert.
+ADMIN_EMAILS=bootstrap-admin@example.com
 APP_TIMEZONE=Europe/Berlin
 BCRYPT_ROUNDS=12  # Password hashing cost factor (10-14 recommended, higher = more secure but slower)
 
@@ -184,19 +183,19 @@ curl -X POST "https://your-domain.example/api/internal/push/dispatch?force=1&use
   -H "Authorization: Bearer <PUSH_CRON_SECRET>"
 ```
 
-`force=1&sendUnchanged=1` sendet eine Zusammenfassung, sofern mindestens ein Tag verfügbar und ein passendes Gerät registriert ist:
-- mit Trefferzahl, wenn relevante Vertretungen gefunden wurden
-- oder mit "keine relevanten Vertretungen", wenn keine Treffer vorliegen
-
-Bei regulären geplanten Aufrufen gilt die Delta-Logik.
+- Standardmäßig löst nur ein neuer oder geänderter Satz relevanter Treffer pro Schultag eine Push-Nachricht aus.
+- `sendUnchanged=1` sendet auch bei unveränderten Treffern. Tage ohne Treffer bleiben stumm.
+- `force=1` überspringt das Versandzeitfenster.
+- `force=1&sendUnchanged=1` fasst die verfügbaren Vorschautage pro Nutzer zusammen. Geeignete Geräte erhalten die Gesamtzahl oder einen Hinweis auf fehlende Treffer. Ohne verfügbare Vorschautage entfällt die Nachricht.
 
 ---
 
 ## 👨‍💼 Admin-Setup (First Run)
 
-- Der **erste registrierte User** darf nur die **erste E-Mail in `ADMIN_EMAILS`** sein (Bootstrap-Admin)
-- Wenn noch kein Admin existiert und `ADMIN_EMAILS` leer ist, blockiert `/api/auth/register` mit `503`
-- Beim ersten Admin-Setup müssen erlaubte E-Mail-Domains gesetzt werden
+- Solange kein Admin existiert, kann sich nur die erste nicht leere Adresse aus der kommagetrennten Liste `ADMIN_EMAILS` registrieren. Sie erhält die Rolle `ADMIN`. Andere Adressen erhalten `403`, bei leerer Liste antwortet die Registrierung mit `503`.
+- Die App prüft den Besitz der Adresse nicht. Schließe die Erstregistrierung vor der öffentlichen Freigabe ab.
+- Sobald ein Admin existiert, erhalten alle neuen Konten die Rolle `USER`, auch bei einem Eintrag in `ADMIN_EMAILS`. Ein bestehender Admin kann unter `/stundenplan/admin` mit **Zu ADMIN** weitere Admins ernennen.
+- Ist das Lehrerverzeichnis leer, lege unter `/stundenplan/admin-setup` mindestens eine Lehrkraft an. Eine E-Mail-Domain musst du dafür nicht einrichten.
 - Danach im Admin-Bereich:
   - Lehrer-Kürzel verwalten
   - User-Rollen/Notification-Status verwalten

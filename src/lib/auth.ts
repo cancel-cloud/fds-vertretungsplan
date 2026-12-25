@@ -11,22 +11,8 @@ const LOGIN_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_RATE_LIMIT_PER_IP = 20;
 const LOGIN_RATE_LIMIT_PER_EMAIL_IP = 8;
 
-const getNormalizedAdminEmails = (): string[] => {
-  const raw = process.env.ADMIN_EMAILS ?? '';
-  return raw
-    .split(',')
-    .map((email) => email.trim().toLowerCase())
-    .filter((email) => email.length > 0);
-};
-
-export const getAdminEmailSet = (): Set<string> => new Set(getNormalizedAdminEmails());
-
-export const isAdminEmail = (email: string): boolean => getAdminEmailSet().has(normalizeEmail(email));
-
-export const getBootstrapAdminEmail = (): string | null => {
-  const [first] = getNormalizedAdminEmails();
-  return first ?? null;
-};
+export const getBootstrapAdminEmail = (): string | null =>
+  (process.env.ADMIN_EMAILS ?? '').split(',').map(normalizeEmail).find(Boolean) ?? null;
 
 const getAuthHeaderRecord = (requestLike: unknown): Record<string, string | string[] | undefined> | undefined => {
   if (!requestLike || typeof requestLike !== 'object') {

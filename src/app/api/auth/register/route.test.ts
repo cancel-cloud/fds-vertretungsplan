@@ -23,7 +23,7 @@ describe('api/auth/register POST', () => {
     vi.clearAllMocks();
     __resetRateLimitStoreForTests();
     vi.stubEnv('NODE_ENV', 'test');
-    process.env.ADMIN_EMAILS = 'bootstrap@example.com';
+    vi.stubEnv('ADMIN_EMAILS', 'bootstrap@example.com,other@example.com');
     vi.spyOn(bcrypt, 'hash').mockResolvedValue('hashed-password' as never);
 
     userFindUniqueMock.mockResolvedValue(null);
@@ -54,7 +54,7 @@ describe('api/auth/register POST', () => {
   });
 
   it('fails closed when no bootstrap admin email is configured and no admin exists', async () => {
-    process.env.ADMIN_EMAILS = '';
+    vi.stubEnv('ADMIN_EMAILS', '');
 
     const { POST } = await import('@/app/api/auth/register/route');
     const response = await POST(
@@ -85,24 +85,24 @@ describe('api/auth/register POST', () => {
     expect(userCreateMock).not.toHaveBeenCalled();
   });
 
-  it('keeps signup open after at least one admin exists', async () => {
-    userCountMock.mockResolvedValue(1);
-    userCreateMock.mockResolvedValue(
-      createUserRecord({ email: 'new-user@example.com', role: 'USER', passwordHash: 'hashed-password' })
-    );
+  it.each(['other@example.com', 'new-user@example.com', 'bootstrap@example.com'])(
+    'registers %s as USER once an admin exists',
+    async (email) => {
+      userCountMock.mockResolvedValue(1);
+      userCreateMock.mockImplementation(({ data }) => createUserRecord(data));
 
-    const { POST } = await import('@/app/api/auth/register/route');
-    const response = await POST(
-      buildJsonRequest('http://localhost/api/auth/register', {
-        email: 'new-user@example.com',
-        password: 'very-secure-password',
-      })
-    );
-    const body = await response.json();
+      const { POST } = await import('@/app/api/auth/register/route');
+      const response = await POST(
+        buildJsonRequest('http://localhost/api/auth/register', { email, password: 'very-secure-password' })
+      );
+      const body = await response.json();
 
-    expect(response.status).toBe(201);
-    expect(body.user.role).toBe('USER');
-  });
+      expect(response.status).toBe(201);
+      expect(userCreateMock).toHaveBeenCalledWith({ data: expect.objectContaining({ email, role: 'USER' }) });
+      expect(body.user.role).toBe('USER');
+      expect(body.requiresAdminSetup).toBe(false);
+    }
+  );
 
   it('enforces registration throttling with 429 and Retry-After', async () => {
     userCountMock.mockResolvedValue(1);
