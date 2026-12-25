@@ -147,6 +147,21 @@ describe('api/substitutions route', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it('does not serve a stale entry that expired during the refresh', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ payload: { date: 20250210, rows: [] } }))
+      .mockImplementationOnce(async () => {
+        vi.setSystemTime(new Date('2025-02-10T12:30:01Z'));
+        return new Response('{}', { status: 400 });
+      });
+    vi.stubGlobal('fetch', fetchMock);
+    const { GET } = await import('@/app/api/substitutions/route');
+    const request = () => GET(new NextRequest('http://localhost/api/substitutions?date=20250210'));
+    expect((await request()).status).toBe(200);
+    vi.setSystemTime(new Date('2025-02-10T12:29:59Z'));
+    expect((await request()).ok).toBe(false);
+  });
+
   it('retries a timed out upstream request and reports 503', async () => {
     const fetchMock = vi.fn().mockRejectedValue(new DOMException('timed out', 'TimeoutError'));
     vi.stubGlobal('fetch', fetchMock);

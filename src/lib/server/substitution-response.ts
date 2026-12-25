@@ -291,7 +291,7 @@ export async function getSubstitutionResponse(req: NextRequest) {
       );
     } catch (upstreamError) {
       const staleCached = responseCache.get(cacheKey);
-      if (staleCached) {
+      if (staleCached && Date.now() - staleCached.timestamp <= RESPONSE_CACHE_STALE_IF_ERROR_TTL_MS) {
         console.warn(
           'Serving stale substitution cache after upstream failure',
           {

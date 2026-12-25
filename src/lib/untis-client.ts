@@ -217,14 +217,14 @@ export function requestUntisSubstitutionData(
   const key = `${substitutionUrl}|${JSON.stringify(payload)}`;
   const pending = inFlightRequests.get(key);
   if (pending) {
-    return pending;
+    return pending.then((data) => structuredClone(data));
   }
 
   const request = fetchUntisSubstitutionData(substitutionUrl, payload).finally(() => {
     inFlightRequests.delete(key);
   });
   inFlightRequests.set(key, request);
-  return request;
+  return request.then((data) => structuredClone(data));
 }
 
 async function fetchUntisSubstitutionData(
@@ -316,12 +316,14 @@ export async function fetchUntisRowsForDate(date: Date): Promise<{ date: number;
   const url = buildSubstitutionUrl(baseUrl, schoolName);
   const rawData = await requestUntisSubstitutionData(url, buildUntisRequestPayload(numericDate, schoolName));
 
-  if (!hasSubstitutionPayload(rawData)) {
-    return { date: numericDate, rows: [] };
+  // Dispatch reconciles an empty day by deleting notification state.
+  if (
+    !hasSubstitutionPayload(rawData) ||
+    rawData.payload?.importInProgress ||
+    rawData.payload?.date !== numericDate
+  ) {
+    throw new UntisUpstreamError('WebUntis did not return a complete schedule for the requested day.');
   }
 
-  return {
-    date: rawData.payload?.date ?? numericDate,
-    rows: rawData.payload?.rows ?? [],
-  };
+  return { date: numericDate, rows: rawData.payload.rows };
 }
