@@ -24,7 +24,6 @@ export const ANALYTICS_EVENTS = {
   APPLE_PROMO_PUSH_ENABLE_SUCCESS: 'apple_promo_push_enable_success',
   APPLE_PROMO_PUSH_ENABLE_FAILED: 'apple_promo_push_enable_failed',
   API_SUBSTITUTIONS_RATE_LIMITED: 'api_substitutions_rate_limited',
-  API_SUBSTITUTIONS_CACHE_HIT: 'api_substitutions_cache_hit',
   API_SUBSTITUTIONS_SUCCESS: 'api_substitutions_success',
   API_SUBSTITUTIONS_META: 'api_substitutions_meta',
   API_SUBSTITUTIONS_ERROR: 'api_substitutions_error',
@@ -60,7 +59,6 @@ export type ClientAnalyticsEvent =
 export type ServerAnalyticsEvent =
   | (typeof ANALYTICS_EVENTS)[
       | 'API_SUBSTITUTIONS_RATE_LIMITED'
-      | 'API_SUBSTITUTIONS_CACHE_HIT'
       | 'API_SUBSTITUTIONS_SUCCESS'
       | 'API_SUBSTITUTIONS_META'
       | 'API_SUBSTITUTIONS_ERROR'];
