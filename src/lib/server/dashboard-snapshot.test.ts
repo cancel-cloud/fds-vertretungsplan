@@ -151,6 +151,7 @@ describe('request-specific dashboard snapshot', () => {
     );
     const result = await loadDashboardSnapshot(options());
     expect(result.substitutions.status).toBe(503);
+    expect(result.substitutions.error).toContain('anderen Datum');
     expect(result.substitutions.data).toBeNull();
   });
 

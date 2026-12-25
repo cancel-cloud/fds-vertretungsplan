@@ -125,6 +125,43 @@ describe('DashboardClient Apple push promo integration', () => {
     }
   });
 
+  it.each([false, true])('uses the personal snapshot without refetching (entries: %s)', (filled) => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    render(<DashboardClient initialScope="personal" isAuthenticated initialSnapshot={{
+      dateKey: '20260216',
+      todayKey: '20260216',
+      substitutions: {
+        dateKey: '20260216', data: null, error: null, status: 200,
+        fetchedAt: new Date().toISOString(), isStale: false,
+      },
+      entries: filled ? [{
+        weekday: 'MON', startPeriod: 1, duration: 1, subjectCode: 'MAT',
+        teacherCode: 'AB', room: null, weekMode: 'ALL',
+      }] : [],
+      user: {
+        id: 'u1', email: 'test@example.com', role: 'USER', onboardingCompletedAt: null,
+        onboardingSkippedAt: null, notificationsEnabled: false, notificationLookaheadSchoolDays: 1,
+      },
+      timetableError: null,
+    }} />);
+    expect(Boolean(screen.queryByText(/Kein Stundenplan hinterlegt/))).toBe(!filled);
+    expect(fetchMock).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it('changes the day within a scope without a router navigation', () => {
+    const replaceState = vi.spyOn(window.history, 'replaceState');
+    render(<DashboardClient initialScope="all" isAuthenticated={false} />);
+    mocks.routerReplace.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: /Di.*17\.02/ }));
+
+    expect(replaceState).toHaveBeenLastCalledWith(null, '', expect.stringContaining('date=20260217'));
+    expect(mocks.routerReplace).not.toHaveBeenCalled();
+    expect(mocks.substitutionsMock.mock.lastCall?.[0]).toEqual(new Date(2026, 1, 17));
+    replaceState.mockRestore();
+  });
+
   it('offers Monday and Tuesday on a weekend without offering Wednesday', () => {
     vi.setSystemTime(new Date('2026-02-14T12:00:00Z'));
     render(<DashboardClient initialScope="all" isAuthenticated={false} />);
