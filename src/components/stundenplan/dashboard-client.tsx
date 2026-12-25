@@ -400,7 +400,14 @@ export function DashboardClient({ initialScope, isAuthenticated, isDemoMode = fa
     } else {
       params.delete('search');
     }
-    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+    const nextPath = `${pathname}?${params.toString()}`;
+    if (targetScope === scope) {
+      // The client loads the new day itself; a router navigation would load it on the server as well.
+      window.history.replaceState(null, '', nextPath);
+      return;
+    }
+    // Scope changes go through the server, which checks access to the personal view.
+    router.replace(nextPath, { scroll: false });
   };
 
   const setScopeAndSync = (nextScope: DashboardScope) => {

@@ -113,8 +113,12 @@ export async function loadDashboardSnapshot({
       const payload = await response.json();
       if (response.ok) {
         // Never attribute a different day's upstream response to the selected date.
-        if (String(payload.date) !== dateKey)
-          throw new Error('Unexpected substitution date');
+        if (String(payload.date) !== dateKey) {
+          snapshot.substitutions.status = 503;
+          snapshot.substitutions.error =
+            'Die gelieferten Vertretungsdaten gehören zu einem anderen Datum.';
+          return;
+        }
         snapshot.substitutions.data = payload as SubstitutionApiResponse;
       } else {
         snapshot.substitutions.error =
