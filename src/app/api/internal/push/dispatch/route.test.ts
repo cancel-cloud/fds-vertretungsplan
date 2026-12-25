@@ -173,45 +173,144 @@ describe('api/internal/push/dispatch route', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
     process.env = { ...originalEnv };
   });
 
-  it.each(['timeout', 'missing', 'importing', 'wrong day'])(
-    'preserves notification state when WebUntis returns %s',
-    async (failure) => {
-      delete process.env.APP_MODE;
-      userFindManyMock.mockResolvedValue([createMondayOnlyUser()]);
-      const { fetchUntisRowsForDate } = await import('@/lib/untis-client');
-      fetchUntisRowsMock.mockImplementation(fetchUntisRowsForDate);
-      const upstream = vi.fn(async () => {
-        if (failure === 'timeout') throw new DOMException('slow', 'TimeoutError');
-        if (failure === 'missing') return Response.json({});
-        return Response.json({
-          payload: {
-            date: failure === 'wrong day' ? 20260218 : 20260217,
-            rows: [],
-            importInProgress: failure === 'importing',
-          },
-        });
-      });
-      vi.stubGlobal('fetch', upstream);
-      const { POST } = await import('@/app/api/internal/push/dispatch/route');
-      const pending = POST(createRequest(''));
-      await vi.advanceTimersByTimeAsync(1000);
-      expect((await pending).status).toBe(503);
-      expect(upstream).toHaveBeenCalledTimes(failure === 'timeout' ? 3 : 1);
-      expect(notificationStateDeleteManyMock).not.toHaveBeenCalled();
-      expect(notificationStateUpsertMock).not.toHaveBeenCalled();
-      expect(notificationFingerprintCreateManyMock).not.toHaveBeenCalled();
-      expect(sendPushMessageMock).not.toHaveBeenCalled();
-    }
-  );
+  const mockDays = async (respond: (date: number) => Response) => {
+    delete process.env.APP_MODE;
+    const { fetchUntisRowsForDate } = await import('@/lib/untis-client');
+    fetchUntisRowsMock.mockImplementation(fetchUntisRowsForDate);
+    const upstream = vi.fn(async (_url: string, init: RequestInit) =>
+      respond(JSON.parse(String(init.body)).date)
+    );
+    vi.stubGlobal('fetch', upstream);
+    const { POST } = await import('@/app/api/internal/push/dispatch/route');
+    return { POST, upstream };
+  };
+
+  const expectNoChanges = () => {
+    expect(notificationStateFindManyMock).not.toHaveBeenCalled();
+    expect(notificationStateDeleteManyMock).not.toHaveBeenCalled();
+    expect(notificationStateUpsertMock).not.toHaveBeenCalled();
+    expect(notificationFingerprintCreateManyMock).not.toHaveBeenCalled();
+    expect(pushSubscriptionDeleteManyMock).not.toHaveBeenCalled();
+    expect(sendPushMessageMock).not.toHaveBeenCalled();
+  };
+
+  it.each([
+    ['timeout', 'timeout'],
+    ['missing', 'invalid day payload'],
+    ['http', 'HTTP 400'],
+  ])('aborts the entire batch on %s even with one ready day', async (failure, reason) => {
+    userFindManyMock.mockResolvedValue([createUser()]);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { POST, upstream } = await mockDays((date) => {
+      if (date === 20260217) return Response.json({ payload: { date, rows: [createRow('MAT', 'ABC')] } });
+      if (failure === 'timeout') throw new DOMException('slow', 'TimeoutError');
+      if (failure === 'http') return Response.json({ error: 'private' }, { status: 400 });
+      return Response.json({});
+    });
+    const pending = POST(createRequest(''));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect((await pending).status).toBe(503);
+    expect(upstream).toHaveBeenCalledTimes(failure === 'timeout' ? 4 : 2);
+    expect(log).toHaveBeenCalledWith('Push dispatch failed:', reason);
+    expectNoChanges();
+  });
+
+  it.each(['', '?force=1&sendUnchanged=1'])('skips the holiday fallback in both modes %s', async (query) => {
+    vi.setSystemTime(new Date('2026-12-25T18:00:00Z'));
+    userFindManyMock.mockResolvedValue([createMondayOnlyUser()]);
+    const { POST, upstream } = await mockDays(() =>
+      Response.json({ payload: { date: 20270113, rows: [createRow('MAT', 'ABC')] } })
+    );
+    const response = await POST(createRequest(query));
+    expect(JSON.parse(String(upstream.mock.calls[0][1].body)).date).toBe(20261228);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      skippedDays: { differentDate: 1, importInProgress: 0 },
+      notificationsSent: 0,
+    });
+    expectNoChanges();
+  });
+
+  it.each(['fallback', 'import'])('does nothing when every day is %s', async (kind) => {
+    userFindManyMock.mockResolvedValue([createUser()]);
+    const { POST } = await mockDays(() => Response.json({
+      payload: kind === 'fallback' ? { date: 20270113, rows: [] } : { importInProgress: true },
+    }));
+    const response = await POST(createRequest(''));
+    expect(response.status).toBe(200);
+    expect((await response.json()).skippedDays).toEqual({
+      differentDate: kind === 'fallback' ? 2 : 0,
+      importInProgress: kind === 'import' ? 2 : 0,
+    });
+    expectNoChanges();
+  });
+
+  it('processes only the ready day alongside a fallback and an import', async () => {
+    // Production currently caps lookahead at two days. Exercise three outcomes together.
+    const state = await import('@/lib/notification-state');
+    vi.spyOn(state, 'getNotificationSchoolDays').mockReturnValue(
+      [17, 18, 19].map((day) => new Date(2026, 1, day))
+    );
+    const log = vi.spyOn(console, 'info');
+    userFindManyMock.mockResolvedValue([createUser()]);
+    const { POST } = await mockDays((date) => Response.json({
+      payload: {
+        date: date === 20260218 ? 20270113 : date,
+        importInProgress: date === 20260219,
+        rows: [createRow('MAT', 'ABC')],
+      },
+    }));
+    const response = await POST(createRequest(''));
+    expect(response.status).toBe(200);
+    const skippedDays = { differentDate: 1, importInProgress: 1 };
+    expect(await response.json()).toMatchObject({ skippedDays, notificationsSent: 1 });
+    expect(log).toHaveBeenCalledWith('Push dispatch skipped days', skippedDays);
+    expect(notificationStateFindManyMock.mock.calls[0][0].where.targetDate.in).toEqual([20260217]);
+    expect(notificationStateDeleteManyMock).not.toHaveBeenCalled();
+    expect(notificationStateUpsertMock).toHaveBeenCalledTimes(1);
+    expect(notificationStateUpsertMock.mock.calls[0][0].create.targetDate).toBe(20260217);
+    expect(notificationFingerprintCreateManyMock).toHaveBeenCalledTimes(1);
+    expect(notificationFingerprintCreateManyMock.mock.calls[0][0].data[0].targetDate).toBe(20260217);
+    expect(sendPushMessageMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('summarizes only available days and skips users with no available day', async () => {
+    userFindManyMock.mockResolvedValue([createMondayOnlyUser(), createUser()]);
+    const { POST } = await mockDays((date) => Response.json({
+      payload: { date: date === 20260217 ? 20270113 : date, rows: [createRow('MAT', 'ABC')] },
+    }));
+    const response = await POST(createRequest('?force=1&sendUnchanged=1'));
+    expect(await response.json()).toMatchObject({
+      skippedDays: { differentDate: 1, importInProgress: 0 },
+      summaryUsersAttempted: 1,
+      summaryTotalMatches: 1,
+    });
+    expect(sendPushMessageMock).toHaveBeenCalledTimes(1);
+    expect(sendPushMessageMock.mock.calls[0][1].url).toContain('date=20260218');
+    expect(notificationStateFindManyMock).not.toHaveBeenCalled();
+  });
+
+  it('clears prior state for a genuinely empty day with the requested date', async () => {
+    userFindManyMock.mockResolvedValue([createMondayOnlyUser()]);
+    notificationStateFindManyMock.mockResolvedValue([{ targetDate: 20260217, lastFingerprint: 'old' }]);
+    const { POST } = await mockDays((date) => Response.json({ payload: { date, rows: [] } }));
+    expect((await POST(createRequest(''))).status).toBe(200);
+    expect(notificationStateDeleteManyMock).toHaveBeenCalledWith({
+      where: { userId: 'user-mon', targetDate: 20260217 },
+    });
+    expect(sendPushMessageMock).not.toHaveBeenCalled();
+  });
 
   it('force summary sends one push even when there are no relevant substitutions', async () => {
     userFindManyMock.mockResolvedValue([createUser()]);
     fetchUntisRowsMock.mockImplementation(async (date: Date) => ({
+      status: 'ready',
       date:
         date.getFullYear() * 10000 +
         (date.getMonth() + 1) * 100 +
@@ -238,6 +337,7 @@ describe('api/internal/push/dispatch route', () => {
   it('force summary sends one aggregated push with total match count', async () => {
     userFindManyMock.mockResolvedValue([createUser()]);
     fetchUntisRowsMock.mockImplementation(async (date: Date) => ({
+      status: 'ready',
       date:
         date.getFullYear() * 10000 +
         (date.getMonth() + 1) * 100 +
@@ -261,6 +361,7 @@ describe('api/internal/push/dispatch route', () => {
     process.env.APP_MODE = 'demo';
     userFindManyMock.mockResolvedValue([createMondayOnlyUser()]);
     fetchUntisRowsMock.mockImplementation(async (date: Date) => ({
+      status: 'ready',
       date:
         date.getFullYear() * 10000 +
         (date.getMonth() + 1) * 100 +
@@ -283,6 +384,7 @@ describe('api/internal/push/dispatch route', () => {
   it('force summary with device=ios only targets apple endpoints', async () => {
     userFindManyMock.mockResolvedValue([createUser({ includeDesktop: true })]);
     fetchUntisRowsMock.mockImplementation(async (date: Date) => ({
+      status: 'ready',
       date:
         date.getFullYear() * 10000 +
         (date.getMonth() + 1) * 100 +
@@ -303,6 +405,7 @@ describe('api/internal/push/dispatch route', () => {
   it('force summary does not mutate notification state tables', async () => {
     userFindManyMock.mockResolvedValue([createUser()]);
     fetchUntisRowsMock.mockImplementation(async (date: Date) => ({
+      status: 'ready',
       date:
         date.getFullYear() * 10000 +
         (date.getMonth() + 1) * 100 +
@@ -325,6 +428,7 @@ describe('api/internal/push/dispatch route', () => {
   it('removes stale push subscriptions when a delivery endpoint is no longer valid', async () => {
     userFindManyMock.mockResolvedValue([createUser({ includeDesktop: true })]);
     fetchUntisRowsMock.mockImplementation(async (date: Date) => ({
+      status: 'ready',
       date:
         date.getFullYear() * 10000 +
         (date.getMonth() + 1) * 100 +
@@ -356,6 +460,7 @@ describe('api/internal/push/dispatch route', () => {
   it('keeps delta mode behavior unchanged when sendUnchanged is not set', async () => {
     userFindManyMock.mockResolvedValue([createUser()]);
     fetchUntisRowsMock.mockImplementation(async (date: Date) => ({
+      status: 'ready',
       date:
         date.getFullYear() * 10000 +
         (date.getMonth() + 1) * 100 +
