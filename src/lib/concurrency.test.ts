@@ -21,7 +21,7 @@ describe('forEachWithConcurrency', () => {
     expect(peak).toBe(3);
   });
 
-  it('stops starting items after a failure and lets running ones finish', async () => {
+  it('finishes independent items after a failure', async () => {
     const started: number[] = [];
     const finished: number[] = [];
 
@@ -34,8 +34,8 @@ describe('forEachWithConcurrency', () => {
       })
     ).rejects.toThrow('boom');
 
-    expect(started).toEqual([1, 2]);
-    expect(finished).toEqual([2]);
+    expect(started).toEqual([1, 2, 3, 4]);
+    expect(finished.sort()).toEqual([2, 3, 4]);
   });
 
   it('handles an empty list', async () => {

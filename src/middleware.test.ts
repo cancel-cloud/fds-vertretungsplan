@@ -1,6 +1,7 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
-import { middleware } from '@/middleware';
+import { unstable_doesMiddlewareMatch } from 'next/experimental/testing/server';
+import { config, middleware } from '@/middleware';
 
 const mocks = vi.hoisted(() => ({
   getToken: vi.fn(),
@@ -9,6 +10,27 @@ const mocks = vi.hoisted(() => ({
 vi.mock('next-auth/jwt', () => ({
   getToken: mocks.getToken,
 }));
+
+describe('middleware matcher', () => {
+  const matches = (url: string) => unstable_doesMiddlewareMatch({ config, url });
+
+  it.each(['/x7k9m2/e/', '/x7k9m2/static/array.js', '/api/substitutions', '/api/substitutions?date=20260216'])(
+    'skips %s',
+    (url) => expect(matches(url)).toBe(false)
+  );
+
+  it.each([
+    '/',
+    '/impressum',
+    '/stundenplan/dashboard',
+    '/stundenplan/admin',
+    '/api/me',
+    '/api/substitutions/unknown',
+    '/api/substitutionsx',
+    '/x7k9m2',
+    '/sw.js',
+  ])('runs for %s', (url) => expect(matches(url)).toBe(true));
+});
 
 describe('middleware', () => {
   beforeEach(() => {

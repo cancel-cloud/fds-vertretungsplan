@@ -1,6 +1,6 @@
 /**
  * Runs `worker` for every item with at most `limit` running at once.
- * After a failure no new items start; running ones settle before the error is rethrown.
+ * Finish independent items before reporting the first error to the caller.
  */
 export async function forEachWithConcurrency<T>(
   items: readonly T[],
@@ -8,25 +8,23 @@ export async function forEachWithConcurrency<T>(
   worker: (item: T) => Promise<void>
 ): Promise<void> {
   let nextIndex = 0;
-  let hasFailed = false;
+  let failure: { reason: unknown } | undefined;
 
   const runWorker = async () => {
-    while (!hasFailed && nextIndex < items.length) {
+    while (nextIndex < items.length) {
       const item = items[nextIndex];
       nextIndex += 1;
       try {
         await worker(item);
       } catch (error) {
-        hasFailed = true;
-        throw error;
+        failure ??= { reason: error };
       }
     }
   };
 
-  const results = await Promise.allSettled(
+  await Promise.all(
     Array.from({ length: Math.min(limit, items.length) }, runWorker)
   );
-  const failure = results.find((result) => result.status === 'rejected');
   if (failure) {
     throw failure.reason;
   }

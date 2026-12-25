@@ -7,6 +7,7 @@ import { calculateExponentialBackoff } from '@/lib/retry-utils';
 const JSON_CONTENT_TYPE = /application\/json/i;
 const ERROR_SNIPPET_LIMIT = 500;
 const UPSTREAM_MAX_ATTEMPTS = 3;
+const UPSTREAM_TIMEOUT_MS = 10_000;
 const UPSTREAM_RETRYABLE_STATUS_CODES = new Set([408, 429, 500, 502, 503, 504]);
 const NETWORK_RETRYABLE_CODES = new Set([
   'UND_ERR_CONNECT_TIMEOUT',
@@ -112,7 +113,15 @@ function getErrorCode(error: unknown): string | undefined {
   return undefined;
 }
 
+function isTimeoutError(error: unknown): boolean {
+  return Boolean(error && typeof error === 'object' && (error as { name?: unknown }).name === 'TimeoutError');
+}
+
 function isRetryableNetworkError(error: unknown): boolean {
+  if (isTimeoutError(error)) {
+    return true;
+  }
+
   const code = getErrorCode(error);
   return Boolean(code && NETWORK_RETRYABLE_CODES.has(code));
 }
@@ -128,6 +137,9 @@ async function parseResponseBody(response: Response): Promise<ParsedResponseBody
   try {
     rawText = await response.text();
   } catch (error) {
+    if (isTimeoutError(error)) {
+      throw error;
+    }
     console.warn('Failed to read WebUntis response body', error);
   }
 
@@ -186,16 +198,27 @@ function formatUntisError(context: string, response: Response, body: ParsedRespo
   });
 }
 
-function hasSubstitutionPayload(data: unknown): data is WebUntisResponse {
-  if (!data || typeof data !== 'object') {
-    return false;
+const inFlightRequests = new Map<string, Promise<WebUntisResponse>>();
+
+/** Identical concurrent requests on one server instance share a single upstream call. */
+export function requestUntisSubstitutionData(
+  substitutionUrl: string,
+  payload: WebUntisRequest
+): Promise<WebUntisResponse> {
+  const key = `${substitutionUrl}|${JSON.stringify(payload)}`;
+  const pending = inFlightRequests.get(key);
+  if (pending) {
+    return pending.then((data) => structuredClone(data));
   }
 
-  const payload = (data as WebUntisResponse).payload;
-  return Boolean(payload && typeof payload === 'object' && Array.isArray(payload.rows));
+  const request = fetchUntisSubstitutionData(substitutionUrl, payload).finally(() => {
+    inFlightRequests.delete(key);
+  });
+  inFlightRequests.set(key, request);
+  return request.then((data) => structuredClone(data));
 }
 
-export async function requestUntisSubstitutionData(
+async function fetchUntisSubstitutionData(
   substitutionUrl: string,
   payload: WebUntisRequest
 ): Promise<WebUntisResponse> {
@@ -210,6 +233,7 @@ export async function requestUntisSubstitutionData(
         body: JSON.stringify(payload),
         redirect: 'manual',
         cache: 'no-store',
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       });
 
       const responseBody = await parseResponseBody(substitutionResponse);
@@ -259,20 +283,25 @@ export async function requestUntisSubstitutionData(
   throw new UntisUpstreamError('WebUntis request failed after retries.', { retryable: true });
 }
 
-export async function fetchUntisRowsForDate(date: Date): Promise<{ date: number; rows: WebUntisSubstitutionRow[] }> {
+type UntisDay =
+  | { status: 'ready'; date: number; rows: WebUntisSubstitutionRow[] }
+  | { status: 'differentDate' | 'importInProgress'; date: number };
+
+export async function fetchUntisRowsForDate(date: Date): Promise<UntisDay> {
   const numericDate = toUntisDateNumber(date);
 
   if (isDemoMode()) {
     if (!isDemoDateAllowed(numericDate)) {
-      return { date: numericDate, rows: [] };
+      return { status: 'ready', date: numericDate, rows: [] };
     }
 
     const dataset = await getStoredDemoDataset();
     if (!dataset) {
-      return { date: numericDate, rows: [] };
+      return { status: 'ready', date: numericDate, rows: [] };
     }
 
     return {
+      status: 'ready',
       date: numericDate,
       rows: getDemoRowsForDate(dataset, numericDate),
     };
@@ -283,12 +312,16 @@ export async function fetchUntisRowsForDate(date: Date): Promise<{ date: number;
   const url = buildSubstitutionUrl(baseUrl, schoolName);
   const rawData = await requestUntisSubstitutionData(url, buildUntisRequestPayload(numericDate, schoolName));
 
-  if (!hasSubstitutionPayload(rawData)) {
-    return { date: numericDate, rows: [] };
+  const payload = rawData.payload;
+  if (payload?.importInProgress === true) {
+    return { status: 'importInProgress', date: numericDate };
+  }
+  if (!payload || !Number.isInteger(payload.date) || !Array.isArray(payload.rows)) {
+    throw new UntisUpstreamError('Missing or invalid WebUntis day payload.', { code: 'INVALID_DAY' });
+  }
+  if (payload.date !== numericDate) {
+    return { status: 'differentDate', date: numericDate };
   }
 
-  return {
-    date: rawData.payload?.date ?? numericDate,
-    rows: rawData.payload?.rows ?? [],
-  };
+  return { status: 'ready', date: numericDate, rows: payload.rows };
 }
