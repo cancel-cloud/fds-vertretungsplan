@@ -11,6 +11,7 @@ import {
   resolveNotificationDeltaAction,
 } from '@/lib/notification-state';
 import { fetchUntisRows, toUntisDateNumber } from '@/lib/substitution-fetcher';
+import { addSchoolDays, startOfLocalDay } from '@/lib/date-utils';
 import { UntisUpstreamError } from '@/lib/untis-client';
 import { verifyQstashSignature } from '@/lib/qstash';
 import { isDemoMode, resolveDemoAwareEnv } from '@/lib/demo-config';
@@ -198,27 +199,47 @@ async function runDispatch(req: NextRequest) {
     });
   }
 
-  const fetchDates = new Map<number, Date>();
-  for (const user of users) {
-    const targetDates = getNotificationSchoolDays(
-      now,
-      clampNotificationLookaheadSchoolDays(user.notificationLookaheadSchoolDays),
-      { includeToday: demoMode }
-    );
-    for (const date of targetDates) {
-      fetchDates.set(toUntisDateNumber(date), date);
-    }
-  }
-
+  const today = startOfLocalDay(now);
+  const todayNumber = toUntisDateNumber(today);
+  let includeReturnDay = false;
+  const targetDays = (count: number) => [
+    ...(includeReturnDay ? [today] : []),
+    ...getNotificationSchoolDays(now, clampNotificationLookaheadSchoolDays(count), { includeToday: demoMode }),
+  ];
   const substitutionsByDate = new Map<number, ReturnType<typeof processApiResponse>>();
   try {
-    // Finish all reads before reconciling any notification state.
-    const days = await Promise.all([...fetchDates.values()].map((date) => fetchUntisRows(date)));
-    for (const day of days) {
-      if (day.status === 'ready') {
+    // A later monitor date confirms a day off only for a valid, complete plan.
+    // Probe the previous weekday (Friday on Monday) to detect the first day back.
+    if (!demoMode) {
+      const current = await fetchUntisRows(today);
+      if (current.status === 'importInProgress' || current.date > todayNumber) {
+        const importing = current.status === 'importInProgress';
+        if (importing) skippedDays.importInProgress++;
+        else skippedDays.differentDate++;
+        return NextResponse.json({ ok: true, skipped: importing ? 'import-in-progress' : 'no-school-today', skippedDays, notificationsSent: 0 });
+      }
+      const previous = await fetchUntisRows(addSchoolDays(today, -1));
+      if (previous.status === 'importInProgress') {
+        skippedDays.importInProgress++;
+        return NextResponse.json({ ok: true, skipped: 'import-in-progress', skippedDays, notificationsSent: 0 });
+      }
+      includeReturnDay = previous.date === todayNumber;
+      if (includeReturnDay) substitutionsByDate.set(current.date, processApiResponse(current.rows));
+    }
+    const count = users.reduce((max, user) => Math.max(max, clampNotificationLookaheadSchoolDays(user.notificationLookaheadSchoolDays)), 1);
+    const candidates = getNotificationSchoolDays(now, count, { includeToday: demoMode });
+    // Finish every upstream read before touching state. A skipped weekday ends
+    // the entire horizon, even if a later candidate is itself a school day.
+    const days = await Promise.all(candidates.map(date => fetchUntisRows(date)));
+    let beyondBreak = false;
+    for (const [index, day] of days.entries()) {
+      if (day.status === 'importInProgress') {
+        skippedDays.importInProgress++;
+      } else if (day.date !== toUntisDateNumber(candidates[index])) {
+        skippedDays.differentDate++;
+        beyondBreak = true;
+      } else if (!beyondBreak) {
         substitutionsByDate.set(day.date, processApiResponse(day.rows));
-      } else {
-        skippedDays[day.status]++;
       }
     }
   } catch (error) {
@@ -236,9 +257,7 @@ async function runDispatch(req: NextRequest) {
 
   console.info('Push dispatch skipped days', skippedDays);
   const availableDays = (count: number) =>
-    getNotificationSchoolDays(now, clampNotificationLookaheadSchoolDays(count), {
-      includeToday: demoMode,
-    }).flatMap((dayDate) => {
+    targetDays(count).flatMap((dayDate) => {
       const dateNumber = toUntisDateNumber(dayDate);
       const substitutions = substitutionsByDate.get(dateNumber);
       // An absent day must never be reconciled as an empty plan.
