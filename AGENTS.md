@@ -3,17 +3,26 @@
 The public substitution plan for Friedrich-Dessauer-Schule Limburg lives at `/`.
 Personal timetables, admin setup and notification settings live under `/stundenplan`.
 
+## Code map
+
+- Next.js App Router pages and API routes live in `src/app/`. Middleware in `src/middleware.ts` sets CSP and allows guests to reach login, registration and the dashboard's public view.
+- NextAuth uses credentials, bcrypt and JWT sessions in `src/lib/auth.ts`. Use `requireUser()` or `requireAdmin()` from `src/lib/auth/guards.ts` for protected APIs. The PostgreSQL schema lives in `prisma/schema.prisma`.
+- `/api/substitutions?date=YYYYMMDD` delegates to `src/lib/server/substitution-response.ts` for validation, per-instance rate limiting (60 requests per minute per IP) and caching (30 seconds, up to 30 minutes on error). WebUntis retries use exponential backoff in `src/lib/untis-client.ts`.
+- QStash calls `/api/internal/push/dispatch`, which compares substitution fingerprints with `NotificationState` to avoid duplicate Web Push alerts. `public/sw.js` handles push events and notification clicks.
+
 ## Project rules
 
 - Never check out, merge into, reset, rebase, delete, force-push, or otherwise tamper with `abgabe`. It is the frozen submission branch.
 - Keep local secrets only in `.env.local`. Never commit API keys or school credentials.
-- Preserve input validation in `src/app/api/substitutions/route.ts` and CSP protections when changing the WebUntis proxy or analytics.
+- Preserve substitution request validation and CSP protections when changing the WebUntis proxy or analytics.
 - Use `@/` for `src/` imports, PascalCase for new component files and kebab-case for helpers and hooks. Follow the repository's Prettier config.
+- Use strict TypeScript and Tailwind CSS 4. Prefer Server Components and add `use client` where interactivity requires it.
 
 ## Local setup and verification
 
 - With a configured database, run `npm run dev` (default `http://localhost:3000`). When no admin exists, only the first address in `ADMIN_EMAILS` can register at `/stundenplan/register`. Add a teacher at `/stundenplan/admin-setup` if the directory is empty.
 - Colocate tests under `src/`. Vitest runs `.test.ts` in Node and `.test.tsx` in jsdom. For a TypeScript test without JSX that needs the DOM, add `// @vitest-environment jsdom` at the top.
+- Use `npm run test` for watch mode, `npm run test:coverage` for coverage and `npm run build` for a production build.
 - Run `npm run test:run && npm run lint` before opening a PR. Use focused Conventional Commits. Include a behavior summary, relevant issues, screenshots or GIFs for UI changes, and any environment or configuration changes in the PR.
 
 ## Database and push notifications
