@@ -173,9 +173,41 @@ describe('api/internal/push/dispatch route', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.useRealTimers();
     process.env = { ...originalEnv };
   });
+
+  it.each(['timeout', 'missing', 'importing', 'wrong day'])(
+    'preserves notification state when WebUntis returns %s',
+    async (failure) => {
+      delete process.env.APP_MODE;
+      userFindManyMock.mockResolvedValue([createMondayOnlyUser()]);
+      const { fetchUntisRowsForDate } = await import('@/lib/untis-client');
+      fetchUntisRowsMock.mockImplementation(fetchUntisRowsForDate);
+      const upstream = vi.fn(async () => {
+        if (failure === 'timeout') throw new DOMException('slow', 'TimeoutError');
+        if (failure === 'missing') return Response.json({});
+        return Response.json({
+          payload: {
+            date: failure === 'wrong day' ? 20260218 : 20260217,
+            rows: [],
+            importInProgress: failure === 'importing',
+          },
+        });
+      });
+      vi.stubGlobal('fetch', upstream);
+      const { POST } = await import('@/app/api/internal/push/dispatch/route');
+      const pending = POST(createRequest(''));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect((await pending).status).toBe(503);
+      expect(upstream).toHaveBeenCalledTimes(failure === 'timeout' ? 3 : 1);
+      expect(notificationStateDeleteManyMock).not.toHaveBeenCalled();
+      expect(notificationStateUpsertMock).not.toHaveBeenCalled();
+      expect(notificationFingerprintCreateManyMock).not.toHaveBeenCalled();
+      expect(sendPushMessageMock).not.toHaveBeenCalled();
+    }
+  );
 
   it('force summary sends one push even when there are no relevant substitutions', async () => {
     userFindManyMock.mockResolvedValue([createUser()]);

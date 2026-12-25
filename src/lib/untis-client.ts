@@ -7,6 +7,7 @@ import { calculateExponentialBackoff } from '@/lib/retry-utils';
 const JSON_CONTENT_TYPE = /application\/json/i;
 const ERROR_SNIPPET_LIMIT = 500;
 const UPSTREAM_MAX_ATTEMPTS = 3;
+const UPSTREAM_TIMEOUT_MS = 10_000;
 const UPSTREAM_RETRYABLE_STATUS_CODES = new Set([408, 429, 500, 502, 503, 504]);
 const NETWORK_RETRYABLE_CODES = new Set([
   'UND_ERR_CONNECT_TIMEOUT',
@@ -112,7 +113,15 @@ function getErrorCode(error: unknown): string | undefined {
   return undefined;
 }
 
+function isTimeoutError(error: unknown): boolean {
+  return Boolean(error && typeof error === 'object' && (error as { name?: unknown }).name === 'TimeoutError');
+}
+
 function isRetryableNetworkError(error: unknown): boolean {
+  if (isTimeoutError(error)) {
+    return true;
+  }
+
   const code = getErrorCode(error);
   return Boolean(code && NETWORK_RETRYABLE_CODES.has(code));
 }
@@ -128,6 +137,9 @@ async function parseResponseBody(response: Response): Promise<ParsedResponseBody
   try {
     rawText = await response.text();
   } catch (error) {
+    if (isTimeoutError(error)) {
+      throw error;
+    }
     console.warn('Failed to read WebUntis response body', error);
   }
 
@@ -195,7 +207,27 @@ function hasSubstitutionPayload(data: unknown): data is WebUntisResponse {
   return Boolean(payload && typeof payload === 'object' && Array.isArray(payload.rows));
 }
 
-export async function requestUntisSubstitutionData(
+const inFlightRequests = new Map<string, Promise<WebUntisResponse>>();
+
+/** Identical concurrent requests on one server instance share a single upstream call. */
+export function requestUntisSubstitutionData(
+  substitutionUrl: string,
+  payload: WebUntisRequest
+): Promise<WebUntisResponse> {
+  const key = `${substitutionUrl}|${JSON.stringify(payload)}`;
+  const pending = inFlightRequests.get(key);
+  if (pending) {
+    return pending.then((data) => structuredClone(data));
+  }
+
+  const request = fetchUntisSubstitutionData(substitutionUrl, payload).finally(() => {
+    inFlightRequests.delete(key);
+  });
+  inFlightRequests.set(key, request);
+  return request.then((data) => structuredClone(data));
+}
+
+async function fetchUntisSubstitutionData(
   substitutionUrl: string,
   payload: WebUntisRequest
 ): Promise<WebUntisResponse> {
@@ -210,6 +242,7 @@ export async function requestUntisSubstitutionData(
         body: JSON.stringify(payload),
         redirect: 'manual',
         cache: 'no-store',
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       });
 
       const responseBody = await parseResponseBody(substitutionResponse);
@@ -283,12 +316,14 @@ export async function fetchUntisRowsForDate(date: Date): Promise<{ date: number;
   const url = buildSubstitutionUrl(baseUrl, schoolName);
   const rawData = await requestUntisSubstitutionData(url, buildUntisRequestPayload(numericDate, schoolName));
 
-  if (!hasSubstitutionPayload(rawData)) {
-    return { date: numericDate, rows: [] };
+  // Dispatch reconciles an empty day by deleting notification state.
+  if (
+    !hasSubstitutionPayload(rawData) ||
+    rawData.payload?.importInProgress ||
+    rawData.payload?.date !== numericDate
+  ) {
+    throw new UntisUpstreamError('WebUntis did not return a complete schedule for the requested day.');
   }
 
-  return {
-    date: rawData.payload?.date ?? numericDate,
-    rows: rawData.payload?.rows ?? [],
-  };
+  return { date: numericDate, rows: rawData.payload.rows };
 }
