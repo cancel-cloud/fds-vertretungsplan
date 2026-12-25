@@ -42,6 +42,8 @@ V2 kombiniert:
 
 ### 1) Repository klonen + installieren
 
+Für die Testwerkzeuge Node.js 24.15+ (24.x) oder 26.x verwenden.
+
 ```bash
 git clone https://github.com/cancel-cloud/fds-vertretungsplan.git
 cd fds-vertretungsplan
@@ -235,7 +237,7 @@ npm run build
 
 ### Self-hosted
 
-- Node.js 20+
+- Node.js 24.15+ (24.x) oder 26.x
 - PostgreSQL
 - HTTPS-Domain (öffentlich erreichbar)
 - Build + Run:
@@ -260,17 +262,19 @@ npm run start
   - Registrierung (`/api/auth/register`) limitiert auf IP + E-Mail und antwortet bei Überschreitung mit `429` + `Retry-After`
   - Login (Credentials) limitiert auf IP + E-Mail/IP und verweigert bei Überschreitung weitere Versuche
 
-### Temporärer Prisma-Dependency-Override
+### Prisma 7 und PostgreSQL
 
-Prisma 6.19.3 pinnt `deepmerge-ts` auf die von
-[GHSA-ggr8-5vv4-36mx](https://github.com/advisories/GHSA-ggr8-5vv4-36mx)
-betroffene Version 7.1.5. Ein auf `@prisma/config` begrenzter Override verwendet
-stattdessen 8.0.2: npm liest ihn aus `package.json`, pnpm aus
-`pnpm-workspace.yaml`. Beide Konfigurationen und Lockfiles müssen synchron
-gepflegt werden. Der Prisma-Konfigurationsloader sowie Prisma Client Generate,
-Build und Tests wurden mit dem Override geprüft. Den Override entfernen, sobald
-Prisma selbst eine gepatchte Version verwendet; siehe
-[prisma/orm#30052](https://github.com/prisma/orm/issues/30052).
+Der Build generiert den Client unter `src/generated/prisma`. Nach einem frischen
+Checkout vor dem ersten lokalen Start oder Typcheck `npm run prisma:generate`
+ausführen. Ohne lokale Datenbank genügt für den Typcheck `npm run prebuild`.
+Die CLI verwendet `prisma.config.ts`. Die App verwendet den PostgreSQL-Adapter
+und berücksichtigt `schema` und `connection_limit` in der URL. Im Demo-Modus
+hat `DEMO_DATABASE_URL` weiterhin Vorrang.
+
+Prisma 7.10.1 pinnt zwei verwundbare Pakete. Die Overrides in `package.json`
+und `pnpm-workspace.yaml` heben Effect für `@prisma/config` auf 3.22.6 und
+mysql2 für die Prisma-CLI auf 3.27.0 an. Beide Lockfiles synchron halten und
+die Overrides entfernen, sobald Prisma gepatchte Versionen verwendet.
 
 ---
 

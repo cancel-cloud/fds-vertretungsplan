@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import type { User } from '@prisma/client';
+import type { User } from '@/generated/prisma/client';
 import type { SubstitutionApiResponse } from '@/types';
 import type { DashboardSnapshot } from '@/types/dashboard';
 import type { DashboardScope } from '@/lib/dashboard-scope';
