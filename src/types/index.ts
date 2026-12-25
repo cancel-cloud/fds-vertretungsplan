@@ -135,6 +135,7 @@ export interface SubstitutionApiMetaResponse {
 }
 
 export interface SubstitutionApiSuccessResponse {
+  schoolDays?: number[];
   type: 'substitution';
   date: number;
   rows: WebUntisSubstitutionRow[];

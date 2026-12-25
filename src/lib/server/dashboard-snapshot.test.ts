@@ -145,6 +145,14 @@ describe('request-specific dashboard snapshot', () => {
     expect(result.substitutions.retryAfter).toBe('30');
   });
 
+  it.each(['personal','all'] as const)('adopts the returned calendar and row date together for %s', async scope => {
+    vi.setSystemTime(new Date('2026-12-25T12:00:00Z'));
+    const schoolDays = [20261221,20261222,20270113,20270114,20270115];
+    mocks.response.mockResolvedValue(Response.json({type:'substitution',date:20270113,rows:[],schoolDays}));
+    const result = await loadDashboardSnapshot({...options(),user:scope==='personal'?user:null,scope});
+    expect(result).toMatchObject({todayKey:'20261225',dateKey:'20270113',schoolDays,substitutions:{dateKey:'20270113',data:{date:20270113}}});
+  });
+
   it('rejects a source payload for a different day', async () => {
     mocks.response.mockResolvedValue(
       Response.json({ type: 'substitution', date: 20261201, rows: [] })

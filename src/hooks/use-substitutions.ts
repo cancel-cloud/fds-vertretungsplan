@@ -169,6 +169,12 @@ export function useSubstitutions(
       }
 
       const data: SubstitutionApiResponse = await response.json();
+      if (controller.signal.aborted) return;
+      if (String(data.date) !== dateString && data.type === 'substitution' && data.schoolDays?.includes(data.date)) {
+        // The calendar changed since SSR. Refresh the selection and plan together.
+        window.location.reload();
+        return;
+      }
       if (String(data.date) !== dateString)
         throw new Error(
           'Die gelieferten Vertretungsdaten gehören zu einem anderen Datum.'
@@ -259,7 +265,7 @@ export function useSubstitutions(
   }, [fetchSubstitutions]);
 
   return {
-    substitutions,
+    substitutions: resolvedDateKey === selectedDateKey ? substitutions : [],
     isLoading,
     error,
     metaResponse,

@@ -114,7 +114,7 @@ export function renderDashboardMarkdown(
     '',
     '## Nutzung und Grenzen',
     '',
-    'Die öffentliche Vorschau ist auf die zwei vergangenen und zwei nächsten Schultage begrenzt. Es gelten die Angaben der Schule; fehlende oder nicht erreichbare Daten sind keine Bestätigung für regulären Unterricht.',
+    'Die Vorschau beginnt am heutigen oder nächsten Schultag laut WebUntis und umfasst zwei weitere Schultage. Bis zu zwei frühere Schultage sind abrufbar. Es gelten die Angaben der Schule; fehlende oder nicht erreichbare Daten sind keine Bestätigung für regulären Unterricht.',
     '',
     `[Webansicht](${SITE_URL}/?date=${snapshot.dateKey}&scope=${scope}) · [Agent-Hinweise](${SITE_URL}/llms.txt) · [Impressum](${SITE_URL}/impressum) · [Datenschutz](${SITE_URL}/datenschutz)`,
     ''
