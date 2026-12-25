@@ -75,8 +75,9 @@ umgesetzt. Stattdessen kombiniert die Anwendung mehrere Bausteine:
 
 Ein externer Scheduler ist notwendig, weil eine Webanwendung von sich
 aus nicht aktiv wird - sie reagiert nur auf eingehende Anfragen. QStash
-übernimmt die Rolle eines Weckers: Er sendet alle 15 Minuten eine
-Anfrage an die Anwendung und löst damit den Dispatch-Zyklus aus.
+sendet standardmäßig montags bis freitags von 06:00 bis 19:45 Uhr
+(Berliner Zeit) alle 15 Minuten eine Anfrage an die Anwendung und löst
+damit den Dispatch-Zyklus aus.
 
 Der Hintergrundprozess prüft für jeden Nutzer mit aktivierten
 Benachrichtigungen, ob relevante Vertretungen vorliegen. Nur bei neuen oder
