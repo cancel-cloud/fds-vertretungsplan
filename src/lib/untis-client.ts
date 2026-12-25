@@ -198,15 +198,6 @@ function formatUntisError(context: string, response: Response, body: ParsedRespo
   });
 }
 
-function hasSubstitutionPayload(data: unknown): data is WebUntisResponse {
-  if (!data || typeof data !== 'object') {
-    return false;
-  }
-
-  const payload = (data as WebUntisResponse).payload;
-  return Boolean(payload && typeof payload === 'object' && Array.isArray(payload.rows));
-}
-
 const inFlightRequests = new Map<string, Promise<WebUntisResponse>>();
 
 /** Identical concurrent requests on one server instance share a single upstream call. */
@@ -292,20 +283,25 @@ async function fetchUntisSubstitutionData(
   throw new UntisUpstreamError('WebUntis request failed after retries.', { retryable: true });
 }
 
-export async function fetchUntisRowsForDate(date: Date): Promise<{ date: number; rows: WebUntisSubstitutionRow[] }> {
+type UntisDay =
+  | { status: 'ready'; date: number; rows: WebUntisSubstitutionRow[] }
+  | { status: 'differentDate' | 'importInProgress'; date: number };
+
+export async function fetchUntisRowsForDate(date: Date): Promise<UntisDay> {
   const numericDate = toUntisDateNumber(date);
 
   if (isDemoMode()) {
     if (!isDemoDateAllowed(numericDate)) {
-      return { date: numericDate, rows: [] };
+      return { status: 'ready', date: numericDate, rows: [] };
     }
 
     const dataset = await getStoredDemoDataset();
     if (!dataset) {
-      return { date: numericDate, rows: [] };
+      return { status: 'ready', date: numericDate, rows: [] };
     }
 
     return {
+      status: 'ready',
       date: numericDate,
       rows: getDemoRowsForDate(dataset, numericDate),
     };
@@ -316,14 +312,16 @@ export async function fetchUntisRowsForDate(date: Date): Promise<{ date: number;
   const url = buildSubstitutionUrl(baseUrl, schoolName);
   const rawData = await requestUntisSubstitutionData(url, buildUntisRequestPayload(numericDate, schoolName));
 
-  // Dispatch reconciles an empty day by deleting notification state.
-  if (
-    !hasSubstitutionPayload(rawData) ||
-    rawData.payload?.importInProgress ||
-    rawData.payload?.date !== numericDate
-  ) {
-    throw new UntisUpstreamError('WebUntis did not return a complete schedule for the requested day.');
+  const payload = rawData.payload;
+  if (payload?.importInProgress === true) {
+    return { status: 'importInProgress', date: numericDate };
+  }
+  if (!payload || !Number.isInteger(payload.date) || !Array.isArray(payload.rows)) {
+    throw new UntisUpstreamError('Missing or invalid WebUntis day payload.', { code: 'INVALID_DAY' });
+  }
+  if (payload.date !== numericDate) {
+    return { status: 'differentDate', date: numericDate };
   }
 
-  return { date: numericDate, rows: rawData.payload.rows };
+  return { status: 'ready', date: numericDate, rows: payload.rows };
 }
