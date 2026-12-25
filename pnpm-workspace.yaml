@@ -2,3 +2,5 @@
 # Remove once Prisma ships a patched dependency (prisma/orm#30052).
 overrides:
   '@prisma/config>deepmerge-ts': 8.0.2
+  # Prisma 6 pins Effect below the 3.22.1 security fix.
+  '@prisma/config>effect': 3.22.6
