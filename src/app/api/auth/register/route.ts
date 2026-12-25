@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
-import { getBootstrapAdminEmail, isAdminEmail, normalizeEmail } from '@/lib/auth';
+import { getBootstrapAdminEmail, normalizeEmail } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { enforceSameOrigin } from '@/lib/security/request-integrity';
 import { consumeRateLimit, resolveClientIp } from '@/lib/security/rate-limit';
@@ -114,7 +114,7 @@ export async function POST(req: NextRequest) {
       data: {
         email,
         passwordHash,
-        role: (requiresAdminSetup && email === bootstrapAdminEmail) || isAdminEmail(email) ? 'ADMIN' : 'USER',
+        role: requiresAdminSetup ? 'ADMIN' : 'USER',
       },
     });
 
