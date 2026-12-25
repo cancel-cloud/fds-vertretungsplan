@@ -128,7 +128,9 @@ export async function middleware(req: NextRequest) {
 }
 
 export const config = {
+  // Also skipped: the PostHog proxy (/x7k9m2) and the public substitutions JSON,
+  // which need neither auth, CSP nor Markdown routing.
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    '/((?!_next/static|_next/image|favicon.ico|x7k9m2/|api/substitutions$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
   ],
 };

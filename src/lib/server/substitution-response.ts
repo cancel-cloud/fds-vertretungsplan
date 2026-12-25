@@ -34,6 +34,8 @@ const RESPONSE_CACHE_TTL_MS = 30_000;
 const RESPONSE_CACHE_STALE_IF_ERROR_TTL_MS = 30 * 60 * 1000;
 const RESPONSE_CACHE_MAX_AGE_SECONDS = Math.floor(RESPONSE_CACHE_TTL_MS / 1000);
 const RESPONSE_CACHE_SWR_SECONDS = 60;
+// After a failed refresh, serve stale data this long before asking WebUntis again.
+const UPSTREAM_FAILURE_COOLDOWN_MS = 30_000;
 const RESPONSE_CACHE_MAX_ENTRIES = 200;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = 60;
@@ -43,7 +45,7 @@ const RATE_LIMIT_MAX_ENTRIES = 1000;
 // State is not durable across cold starts.
 const responseCache = new Map<
   string,
-  { timestamp: number; data: SubstitutionApiResponse }
+  { timestamp: number; data: SubstitutionApiResponse; retryAt?: number }
 >();
 const rateLimitStore = new Map<string, { count: number; resetAt: number }>();
 
@@ -139,6 +141,14 @@ function hasSubstitutionPayload(data: unknown): data is WebUntisResponse {
     payload && typeof payload === 'object' && Array.isArray(payload.rows)
   );
 }
+
+const createStaleResponse = (data: SubstitutionApiResponse) =>
+  NextResponse.json(data, {
+    headers: {
+      'Cache-Control': 'no-store',
+      'X-Data-Source': 'stale-cache',
+    },
+  });
 
 export async function getSubstitutionResponse(req: NextRequest) {
   const startedAt = Date.now();
@@ -262,20 +272,15 @@ export async function getSubstitutionResponse(req: NextRequest) {
     const cacheKey = `${schoolName}:${numeric}`;
     const cached = responseCache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < RESPONSE_CACHE_TTL_MS) {
-      void captureServerEvent(
-        ANALYTICS_EVENTS.API_SUBSTITUTIONS_CACHE_HIT,
-        distinctId,
-        {
-          date: numeric,
-          duration_ms: Date.now() - startedAt,
-        }
-      );
-
       return NextResponse.json(cached.data, {
         headers: {
           'Cache-Control': 'no-store',
         },
       });
+    }
+
+    if (cached?.retryAt && Date.now() < cached.retryAt) {
+      return createStaleResponse(cached.data);
     }
 
     let rawData: WebUntisResponse;
@@ -286,7 +291,7 @@ export async function getSubstitutionResponse(req: NextRequest) {
       );
     } catch (upstreamError) {
       const staleCached = responseCache.get(cacheKey);
-      if (staleCached) {
+      if (staleCached && Date.now() - staleCached.timestamp <= RESPONSE_CACHE_STALE_IF_ERROR_TTL_MS) {
         console.warn(
           'Serving stale substitution cache after upstream failure',
           {
@@ -294,12 +299,8 @@ export async function getSubstitutionResponse(req: NextRequest) {
           }
         );
 
-        return NextResponse.json(staleCached.data, {
-          headers: {
-            'Cache-Control': 'no-store',
-            'X-Data-Source': 'stale-cache',
-          },
-        });
+        staleCached.retryAt = Date.now() + UPSTREAM_FAILURE_COOLDOWN_MS;
+        return createStaleResponse(staleCached.data);
       }
 
       throw upstreamError;

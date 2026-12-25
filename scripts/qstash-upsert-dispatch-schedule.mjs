@@ -39,7 +39,13 @@ if (!cronSecret) {
   fail('Set PUSH_CRON_SECRET/CRON_SECRET (or DEMO_* variants in demo mode).');
 }
 
-const cron = resolveValue('QSTASH_CRON', 'DEMO_QSTASH_CRON', isDemoMode ? '* * * * *' : '*/15 * * * *');
+// Matches isPushWindow() in src/lib/push.ts: Mon-Fri, 06:00-19:59 local time.
+const timezone = process.env.APP_TIMEZONE?.trim() || 'Europe/Berlin';
+const cron = resolveValue(
+  'QSTASH_CRON',
+  'DEMO_QSTASH_CRON',
+  isDemoMode ? '* * * * *' : `CRON_TZ=${timezone} */15 6-19 * * 1-5`
+);
 const label = resolveValue(
   'QSTASH_SCHEDULE_LABEL',
   'DEMO_QSTASH_SCHEDULE_LABEL',

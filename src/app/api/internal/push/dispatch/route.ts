@@ -11,6 +11,7 @@ import {
   resolveNotificationDeltaAction,
 } from '@/lib/notification-state';
 import { fetchUntisRows, toUntisDateNumber } from '@/lib/substitution-fetcher';
+import { UntisUpstreamError } from '@/lib/untis-client';
 import { verifyQstashSignature } from '@/lib/qstash';
 import { isDemoMode, resolveDemoAwareEnv } from '@/lib/demo-config';
 import { removePushSubscriptionsForUser } from '@/lib/push-service';
@@ -98,6 +99,15 @@ function hasValidBearerToken(req: NextRequest): boolean {
   return Boolean(expectedToken && token === expectedToken);
 }
 
+// Upstream errors can include response bodies. Log only the failure category.
+function dispatchFailureReason(error: unknown) {
+  if (!(error instanceof UntisUpstreamError)) return 'fetch or processing failure';
+  if (error.status) return `HTTP ${error.status}`;
+  if (error.code === 'INVALID_DAY') return 'invalid day payload';
+  if (error.cause instanceof Error && error.cause.name === 'TimeoutError') return 'timeout';
+  return error.retryable ? 'network failure' : 'invalid response';
+}
+
 async function runDispatch(req: NextRequest) {
   const appName = getPushAppName();
   const demoMode = isDemoMode();
@@ -149,6 +159,7 @@ async function runDispatch(req: NextRequest) {
     },
   });
 
+  const skippedDays = { differentDate: 0, importInProgress: 0 };
   if (users.length === 0) {
     return NextResponse.json({
       ok: true,
@@ -156,6 +167,7 @@ async function runDispatch(req: NextRequest) {
       forced: force,
       sendUnchanged,
       includePayload,
+      skippedDays,
       users: 0,
       usersTouched: 0,
       notificationsSent: 0,
@@ -180,21 +192,19 @@ async function runDispatch(req: NextRequest) {
     }
   }
 
-  let substitutionsByDate: Map<number, ReturnType<typeof processApiResponse>>;
+  const substitutionsByDate = new Map<number, ReturnType<typeof processApiResponse>>();
   try {
-    const dateEntries = [...fetchDates.entries()];
-    const fetched = await Promise.all(
-      dateEntries.map(async ([dateNumber, date]) => {
-        const raw = await fetchUntisRows(date);
-        return {
-          dateNumber,
-          substitutions: processApiResponse(raw.rows),
-        };
-      })
-    );
-    substitutionsByDate = new Map(fetched.map((item) => [item.dateNumber, item.substitutions]));
+    // Finish all reads before reconciling any notification state.
+    const days = await Promise.all([...fetchDates.values()].map((date) => fetchUntisRows(date)));
+    for (const day of days) {
+      if (day.status === 'ready') {
+        substitutionsByDate.set(day.date, processApiResponse(day.rows));
+      } else {
+        skippedDays[day.status]++;
+      }
+    }
   } catch (error) {
-    console.error('Push dispatch skipped because substitution data could not be loaded.', error);
+    console.error('Push dispatch failed:', dispatchFailureReason(error));
     return NextResponse.json(
       {
         ok: false,
@@ -205,6 +215,17 @@ async function runDispatch(req: NextRequest) {
       { status: 503 }
     );
   }
+
+  console.info('Push dispatch skipped days', skippedDays);
+  const availableDays = (count: number) =>
+    getNotificationSchoolDays(now, clampNotificationLookaheadSchoolDays(count), {
+      includeToday: demoMode,
+    }).flatMap((dayDate) => {
+      const dateNumber = toUntisDateNumber(dayDate);
+      const substitutions = substitutionsByDate.get(dateNumber);
+      // An absent day must never be reconciled as an empty plan.
+      return substitutions === undefined ? [] : [{ dayDate, dateNumber, substitutions }];
+    });
 
   if (forceSummaryMode) {
     let notificationsSent = 0;
@@ -217,14 +238,9 @@ async function runDispatch(req: NextRequest) {
 
     for (const user of users) {
       const entries = toTimetableMatchEntries(user.timetableEntries);
-      const lookaheadDays = getNotificationSchoolDays(
-        now,
-        clampNotificationLookaheadSchoolDays(user.notificationLookaheadSchoolDays),
-        { includeToday: demoMode }
-      );
-      const matchCountsByDate = lookaheadDays.map((dayDate) => {
-        const dateNumber = toUntisDateNumber(dayDate);
-        const substitutions = substitutionsByDate.get(dateNumber) ?? [];
+      const lookaheadDays = availableDays(user.notificationLookaheadSchoolDays);
+      if (lookaheadDays.length === 0) continue;
+      const matchCountsByDate = lookaheadDays.map(({ dayDate, substitutions }) => {
         const matches = findRelevantSubstitutions(substitutions, entries, dayDate);
         return matches.length;
       });
@@ -244,11 +260,7 @@ async function runDispatch(req: NextRequest) {
       summaryUsersAttempted += 1;
 
       const firstRelevantDayIndex = matchCountsByDate.findIndex((count) => count > 0);
-      const selectedDay =
-        firstRelevantDayIndex >= 0
-          ? lookaheadDays[firstRelevantDayIndex]
-          : (lookaheadDays[0] ?? now);
-      const selectedDateNumber = toUntisDateNumber(selectedDay);
+      const selectedDateNumber = lookaheadDays[Math.max(0, firstRelevantDayIndex)].dateNumber;
       const lookaheadCount = lookaheadDays.length;
       const payload = includePayload
         ? {
@@ -295,6 +307,7 @@ async function runDispatch(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       mode: 'forced-summary',
+      skippedDays,
       forced: force,
       sendUnchanged,
       filters: {
@@ -323,12 +336,9 @@ async function runDispatch(req: NextRequest) {
   for (const user of users) {
     const entries = toTimetableMatchEntries(user.timetableEntries);
 
-    const lookaheadDays = getNotificationSchoolDays(
-      now,
-      clampNotificationLookaheadSchoolDays(user.notificationLookaheadSchoolDays),
-      { includeToday: demoMode }
-    );
-    const targetDateNumbers = lookaheadDays.map((date) => toUntisDateNumber(date));
+    const lookaheadDays = availableDays(user.notificationLookaheadSchoolDays);
+    if (lookaheadDays.length === 0) continue;
+    const targetDateNumbers = lookaheadDays.map((day) => day.dateNumber);
     const notificationStates = await prisma.notificationState.findMany({
       where: {
         userId: user.id,
@@ -338,9 +348,7 @@ async function runDispatch(req: NextRequest) {
     const stateByDate = new Map(notificationStates.map((state) => [state.targetDate, state]));
     let userWasTouched = false;
 
-    for (const dayDate of lookaheadDays) {
-      const dateNumber = toUntisDateNumber(dayDate);
-      const substitutions = substitutionsByDate.get(dateNumber) ?? [];
+    for (const { dayDate, dateNumber, substitutions } of lookaheadDays) {
       const matches = findRelevantSubstitutions(substitutions, entries, dayDate);
       const keys = canonicalizeMatchKeys(matches);
       const currentMatchCount = keys.length;
@@ -461,6 +469,7 @@ async function runDispatch(req: NextRequest) {
   return NextResponse.json({
     ok: true,
     mode: 'delta',
+    skippedDays,
     forced: force,
     sendUnchanged,
     filters: {

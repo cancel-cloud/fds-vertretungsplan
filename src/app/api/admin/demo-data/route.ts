@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { Prisma } from '@prisma/client';
+import type { Prisma } from '@/generated/prisma/client';
 import { requireAdmin } from '@/lib/auth/guards';
 import { isDemoMode } from '@/lib/demo-config';
 import { prisma } from '@/lib/prisma';

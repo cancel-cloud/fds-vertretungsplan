@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GlobalCommandMenu } from '@/components/command/global-command-menu';
 import { resolveCommandSearchIntent } from '@/lib/command-menu/search-intent';
 
@@ -40,6 +40,11 @@ const openMenu = async () => {
 };
 
 describe('GlobalCommandMenu', () => {
+  // The menu is a lazy chunk; compile it up front so it does not count against findBy timeouts.
+  beforeAll(async () => {
+    await import('@/components/command/command-menu-dialog');
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.pathname = '/';
@@ -57,6 +62,26 @@ describe('GlobalCommandMenu', () => {
     await openMenu();
 
     expect(screen.getByText('Go to Dashboard')).toBeInTheDocument();
+  });
+
+  it('renders nothing until the shortcut is used', () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const { container } = render(<GlobalCommandMenu isDemoMode={false} />);
+
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('closes again on Escape and reopens', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 401 })));
+    render(<GlobalCommandMenu isDemoMode={false} />);
+
+    await openMenu();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByText('Go to Home')).not.toBeInTheDocument());
+    await openMenu();
   });
 
   it('shows guest commands for unauthenticated users', async () => {
