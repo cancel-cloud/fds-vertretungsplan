@@ -3,7 +3,7 @@
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Next.js](https://img.shields.io/badge/Next.js-16.5.3-black)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6.0.3-3178C6)
-![React](https://img.shields.io/badge/React-19.x-61DAFB)
+![React](https://img.shields.io/badge/React-19.3.1-61DAFB)
 
 Eine moderne, persönliche Vertretungsplan-App für die Friedrich-Dessauer-Schule Limburg.
 
@@ -21,7 +21,7 @@ V2 kombiniert:
 - 🎯 **Relevanz-Matching**: Nur Vertretungen, die wirklich zu deinem Stundenplan passen
 - 🔔 **Web Push Notifications** (iOS/Browser via VAPID)
 - 🧠 **Anti-Spam-Logik**: Push nur bei Änderungen (Delta-basiert)
-- ⚙️ **User-Settings**: Vorschau für 1 oder 2 Schultage (Standard 1)
+- ⚙️ **User-Settings**: Vorschau-Tage `1..2` Schultage (Default `1`)
 - ☁️ **Upstash QStash** Scheduler für automatischen 15-Minuten-Dispatch
 
 ---
@@ -29,9 +29,9 @@ V2 kombiniert:
 ## 🏗️ Tech Stack
 
 - **Next.js 16.5.3** (App Router)
-- **React 19**
-- **TypeScript 6.0.3**
-- **Prisma + PostgreSQL**
+- **React 19.3.1**
+- **TypeScript 6.0.3** mit **Vitest 5.1.2**
+- **Prisma 7.10.1** mit PostgreSQL über `@prisma/adapter-pg`
 - **NextAuth (Credentials)**
 - **web-push** (VAPID)
 - **Upstash QStash**
@@ -42,12 +42,12 @@ V2 kombiniert:
 
 ### 1) Repository klonen + installieren
 
-Für die Testwerkzeuge Node.js 24.15+ (24.x) oder 26.x verwenden.
+Für die Testwerkzeuge Node.js 22.22.2+ (22.x), 24.15+ (24.x) oder ab 26 verwenden.
 
 ```bash
 git clone https://github.com/cancel-cloud/fds-vertretungsplan.git
 cd fds-vertretungsplan
-npm install
+npm ci
 ```
 
 ### 2) `.env.local` anlegen
@@ -106,10 +106,17 @@ POSTHOG_HOST=https://eu.i.posthog.com
 npx web-push generate-vapid-keys
 ```
 
-### 4) Prisma synchronisieren
+### 4) Prisma Client generieren
+
+Nach jedem frischen Checkout vor Entwicklung, Tests und Typprüfung ausführen. Prisma 7 erzeugt den Client beim Schema-Abgleich nicht automatisch.
 
 ```bash
 npm run prisma:generate
+```
+
+Nur für eine neue oder bewusst zu aktualisierende Datenbank das Ziel in `.env.local` prüfen und anschließend das Schema übertragen. Bei leerer `DEMO_DATABASE_URL` greift auch im Demo-Modus `DATABASE_URL`.
+
+```bash
 npm run prisma:push
 ```
 
@@ -140,23 +147,27 @@ Wenn der automatische Dispatch laufen soll, brauchst du einen **Upstash-Account*
    - Vercel: `https://dein-projekt.vercel.app`
    - Self-hosted: `https://vertretungsplan.example`
 4. `PUSH_CRON_SECRET` setzen
-5. Schedule anlegen/aktualisieren:
+5. Vor dem Ausführen `APP_MODE`, `APP_BASE_URL`, QStash-Konto, Label und bestehenden Zeitplan prüfen. `npm run qstash:schedule` lädt `.env.local`. Im Demo-Modus haben gesetzte `DEMO_*`-Werte Vorrang. Das Skript sucht nach dem Label. Findet es keinen Treffer, legt es einen neuen Zeitplan an. Ein geändertes Label kann so einen zweiten aktiven Zeitplan erzeugen.
 
 ```bash
 npm run qstash:schedule
 ```
 
-Das Script erstellt/aktualisiert einen Job, der `POST /api/internal/push/dispatch` im 15-Minuten-Intervall aufruft.
+Standardmäßig ruft QStash `POST /api/internal/push/dispatch` von Montag bis Freitag alle 15 Minuten auf, erstmals um 06:00 Uhr und zuletzt um 19:45 Uhr (`APP_TIMEZONE`, standardmäßig `Europe/Berlin`). Im Demo-Modus gilt standardmäßig ein Minutentakt.
 
 ### Wichtige Hinweise
 
-- 🕒 Dispatch-Fenster: **Mo–Fr, 06:00–20:00**
-- 🧠 Delta-Logik: Nur neue/geänderte Treffer erzeugen Push
+- 🕒 Dispatch-Fenster: **Mo–Fr, 06:00–19:59 Uhr**
+- 🧠 Delta-Logik: Nur neue oder geänderte Treffer erzeugen eine Benachrichtigung. Der reguläre Lauf liest den gespeicherten Stand einmal für alle betroffenen Nutzer und verarbeitet bis zu acht Nutzer parallel. Pro Nutzer bleibt die Reihenfolge der Tage erhalten.
+- Liefert WebUntis ein anderes Datum oder läuft ein Import, bleibt der Stand dieses Tages unverändert. Andere verfügbare Tage werden verarbeitet. Ein gültiger leerer Plan löscht den bisherigen Stand für diesen Tag.
+- Scheitert der Abruf oder die Verarbeitung der Quelldaten, antwortet der Lauf vor dem Versand und vor Datenbankänderungen mit HTTP 503.
 - 🚫 `localhost` ist für QStash ohne Tunnel nicht direkt erreichbar
 
 ---
 
 ## 🧪 Manuelle Tests
+
+Nur in einer isolierten Testumgebung mit eigenen Testgeräten verwenden. Ohne Nutzerfilter erreicht der Aufruf alle berechtigten Nutzer.
 
 ### Force-Dispatch
 
@@ -165,10 +176,10 @@ curl -X POST "https://your-domain.example/api/internal/push/dispatch?force=1" \
   -H "Authorization: Bearer <PUSH_CRON_SECRET>"
 ```
 
-### Gezielt testen (ein User, nur iOS, immer mit Push-Summary)
+### Gezielt testen (ein User, nur iOS, mit Push-Summary)
 
 ```bash
-curl -X POST "https://your-domain.example/api/internal/push/dispatch?force=1&userEmail=lukas@devbrew.dev&device=ios&sendUnchanged=1" \
+curl -X POST "https://your-domain.example/api/internal/push/dispatch?force=1&userEmail=test@example.com&device=ios&sendUnchanged=1" \
   -H "Authorization: Bearer <PUSH_CRON_SECRET>"
 ```
 
@@ -199,7 +210,7 @@ curl -X POST "https://your-domain.example/api/internal/push/dispatch?force=1&use
 - `/stundenplan/login`
 - `/stundenplan/register`
 - `/stundenplan/onboarding`
-- `/stundenplan/dashboard`
+- `/stundenplan/dashboard` lädt die erste Ansicht serverseitig und privat. Der Tageswechsel aktualisiert die URL im Browser. Den Zugriff auf den persönlichen Bereich prüft der Server.
 - `/stundenplan/stundenplan`
 - `/stundenplan/settings`
 - `/stundenplan/admin`
@@ -232,11 +243,12 @@ npm run build
 
 - Env-Variablen setzen
 - `APP_BASE_URL` auf die produktive URL setzen
-- Nach erstem Deploy einmal `npm run qstash:schedule` ausführen
+- Vor einer Änderung des Zeitplans die Hinweise zur QStash-Einrichtung oben beachten.
+- `sh scripts/vercel-ignore-build.sh` vergleicht den aktuellen Commit mit dem letzten erfolgreichen Deployment. Vercel überspringt den Build nur bei Änderungen an Markdown im Projektstamm oder an `.md`, `.rst`, `.pdf` und `.mmd` unter `docs/`. Fehlt eine verlässliche Vergleichsbasis, wird gebaut. Die Regel lässt sich mit `sh scripts/vercel-ignore-build.test.sh` testen.
 
 ### Self-hosted
 
-- Node.js 24.15+ (24.x) oder 26.x
+- Node.js 22.22.2+ (22.x), 24.15+ (24.x) oder ab 26
 - PostgreSQL
 - HTTPS-Domain (öffentlich erreichbar)
 - Build + Run:

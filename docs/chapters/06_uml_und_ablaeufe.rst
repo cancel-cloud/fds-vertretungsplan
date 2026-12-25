@@ -63,8 +63,20 @@ Sequenzdiagramm: Push-Dispatch
 ------------------------------
 
 Das Sequenzdiagramm zeigt den zentralen Hintergrundprozess: den
-Push-Dispatch-Zyklus, der alle 15 Minuten prüft, ob Nutzer über geänderte
-Vertretungen benachrichtigt werden müssen.
+Push-Dispatch-Zyklus, der montags bis freitags zwischen 06:00 und 19:45 Uhr
+alle 15 Minuten prüft, ob Nutzer über geänderte Vertretungen benachrichtigt
+werden müssen.
+
+Vor dem Abgleich prüft die Anwendung die Antwort für jeden angefragten
+Tag. Bei abweichendem Datum oder laufendem Import überspringt sie diesen
+Tag und behält seinen gespeicherten Stand bei. Scheitert der Abruf oder
+die Verarbeitung der Quelldaten, endet der Lauf mit HTTP 503, bevor die
+Anwendung Nachrichten versendet oder Daten ändert.
+
+Für die verfügbaren Tage liest die Anwendung den bisherigen Stand in
+einer gemeinsamen Abfrage. Sie verarbeitet bis zu acht Nutzer gleichzeitig
+und die Tage jedes Nutzers der Reihe nach. Ein gültiger leerer Plan
+entfernt den bisherigen Benachrichtigungsstand des Tages.
 
 .. uml:: ../uml/sequence_push.puml
    :caption: Sequenzdiagramm des Push-Dispatch-Zyklus
