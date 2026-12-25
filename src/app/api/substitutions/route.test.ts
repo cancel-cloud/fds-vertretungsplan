@@ -51,14 +51,14 @@ describe('api/substitutions route', () => {
   });
 
   it('does not serve a formerly allowed cached day after Berlin midnight', async () => {
-    const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ payload: { rows: [] } }), { headers: { 'content-type': 'application/json' } }));
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ payload: { date: 20250206, rows: [] } }), { headers: { 'content-type': 'application/json' } }));
     vi.stubGlobal('fetch', fetchMock);
     const { GET } = await import('@/app/api/substitutions/route');
     vi.setSystemTime(new Date('2025-02-10T22:59:50Z'));
     const req = new NextRequest('http://localhost/api/substitutions?date=20250206');
     const first = await GET(req);
     expect(first.status).toBe(200);
-    expect(first.headers.get('Cache-Control')).toBe('no-store');
+    expect(first.headers.get('Vercel-CDN-Cache-Control')).toBe('public, s-maxage=9');
     vi.setSystemTime(new Date('2025-02-10T23:00:01Z'));
     expect((await GET(req)).status).toBe(400);
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -104,6 +104,43 @@ describe('api/substitutions route', () => {
     expect(first.status).toBe(200);
     expect(second.status).toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(first.headers.get('Cache-Control')).toBe('public, max-age=0, must-revalidate');
+    expect(first.headers.get('Vercel-CDN-Cache-Control')).toBe('public, s-maxage=30');
+
+    vi.setSystemTime(new Date('2025-02-10T12:00:20Z'));
+    const aged = await GET(req);
+    expect(aged.headers.get('Vercel-CDN-Cache-Control')).toBe('public, s-maxage=10');
+  });
+
+  it.each([
+    { rows: [] },
+    { date: 20250211, rows: [] },
+    { date: 20250210, importInProgress: true, rows: [] },
+  ])('does not cache incomplete or fallback days: %o', async (payload) => {
+    const upstream = vi.fn(async () => Response.json({ payload }));
+    vi.stubGlobal('fetch', upstream);
+    const { GET } = await import('@/app/api/substitutions/route');
+    const req = new NextRequest('http://localhost/api/substitutions?date=20250210');
+    for (const response of [await GET(req), await GET(req)]) {
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
+      expect(response.headers.has('Vercel-CDN-Cache-Control')).toBe(false);
+    }
+    expect(upstream).toHaveBeenCalledTimes(2);
+  });
+
+  it('shares only canonical dates and never copies request identity into responses', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ payload: { date: 20250210, rows: [] } })));
+    const { GET } = await import('@/app/api/substitutions/route');
+    const base = 'http://localhost/api/substitutions';
+    const response = await GET(new NextRequest(base + '?date=20250210', {
+      headers: { cookie: 'session=private-value', 'x-device-id': 'private-value' },
+    }));
+    expect(response.headers.has('set-cookie')).toBe(false);
+    expect(await response.text()).not.toContain('private-value');
+    for (const query of ['', '?dateOffset=0', '?date=20250210&date=20250211']) {
+      const other = await GET(new NextRequest(base + query));
+      expect(other.headers.get('Cache-Control')).toBe('no-store');
+    }
   });
 
   it('shares one upstream request between concurrent cache misses', async () => {
@@ -137,7 +174,10 @@ describe('api/substitutions route', () => {
 
     fetchMock.mockImplementation(async () => new Response('{}', { status: 400 }));
     vi.setSystemTime(new Date('2025-02-10T12:00:31Z'));
-    expect((await request()).headers.get('X-Data-Source')).toBe('stale-cache');
+    const stale = await request();
+    expect(stale.headers.get('X-Data-Source')).toBe('stale-cache');
+    expect(stale.headers.get('Cache-Control')).toBe('no-store');
+    expect(stale.headers.has('Vercel-CDN-Cache-Control')).toBe(false);
     expect((await request()).headers.get('X-Data-Source')).toBe('stale-cache');
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
@@ -192,6 +232,8 @@ describe('api/substitutions route', () => {
     expect(response.status).toBe(200);
     expect(json.type).toBe('meta');
     expect(json.config).toBeUndefined();
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(response.headers.get('Vercel-CDN-Cache-Control')).toBeNull();
   });
 
   it('enforces rate limiting with retry-after header', async () => {
@@ -243,6 +285,7 @@ describe('api/substitutions route', () => {
 
     expect(response.status).toBe(503);
     expect(json.error).toContain('nicht erreichbar');
+    expect(response.headers.get('Vercel-CDN-Cache-Control')).toBeNull();
   });
 
   it('retries on transient network errors and eventually succeeds', async () => {

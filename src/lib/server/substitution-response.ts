@@ -32,8 +32,6 @@ const META_RESPONSE_MESSAGE =
   'No substitution data found. Only configuration returned.';
 const RESPONSE_CACHE_TTL_MS = 30_000;
 const RESPONSE_CACHE_STALE_IF_ERROR_TTL_MS = 30 * 60 * 1000;
-const RESPONSE_CACHE_MAX_AGE_SECONDS = Math.floor(RESPONSE_CACHE_TTL_MS / 1000);
-const RESPONSE_CACHE_SWR_SECONDS = 60;
 // After a failed refresh, serve stale data this long before asking WebUntis again.
 const UPSTREAM_FAILURE_COOLDOWN_MS = 30_000;
 const RESPONSE_CACHE_MAX_ENTRIES = 200;
@@ -48,6 +46,52 @@ const responseCache = new Map<
   { timestamp: number; data: SubstitutionApiResponse; retryAt?: number }
 >();
 const rateLimitStore = new Map<string, { count: number; resetAt: number }>();
+
+const berlinTimeFormatter = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/Berlin',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
+
+function getSecondsUntilBerlinMidnight(now: number): number {
+  const [hours, minutes, seconds] = berlinTimeFormatter
+    .format(now)
+    .split(':')
+    .map(Number);
+  return 86_400 - (hours * 3600 + minutes * 60 + seconds);
+}
+
+/**
+ * Lets Vercel's CDN answer repeat requests while browsers still revalidate.
+ * The lifetime is what remains of the in-memory TTL, so data never gets older
+ * than it already could, and it ends before the allowed date window moves.
+ */
+function createSubstitutionHeaders(
+  req: NextRequest,
+  data: SubstitutionApiResponse,
+  cachedAt: number
+): Record<string, string> {
+  const now = Date.now();
+  const maxAge = Math.min(
+    Math.floor((cachedAt + RESPONSE_CACHE_TTL_MS - now) / 1000),
+    getSecondsUntilBerlinMidnight(now) - 1
+  );
+  // Only an explicit, unambiguous date can be shared across requests.
+  if (
+    data.type !== 'substitution' ||
+    req.nextUrl.search !== `?date=${data.date}` ||
+    maxAge <= 0
+  ) {
+    return { 'Cache-Control': 'no-store' };
+  }
+
+  return {
+    'Cache-Control': 'public, max-age=0, must-revalidate',
+    'Vercel-CDN-Cache-Control': `public, s-maxage=${maxAge}`,
+  };
+}
 
 function getClientIp(req: NextRequest) {
   const forwardedFor = req.headers.get('x-forwarded-for');
@@ -130,7 +174,6 @@ function checkRateLimit(ip: string) {
   return { allowed: true, retryAfterSeconds: 0 };
 }
 
-const cacheControlHeader = `public, max-age=${RESPONSE_CACHE_MAX_AGE_SECONDS}, s-maxage=${RESPONSE_CACHE_MAX_AGE_SECONDS}, stale-while-revalidate=${RESPONSE_CACHE_SWR_SECONDS}`;
 function hasSubstitutionPayload(data: unknown): data is WebUntisResponse {
   if (!data || typeof data !== 'object') {
     return false;
@@ -207,7 +250,7 @@ export async function getSubstitutionResponse(req: NextRequest) {
       if (cached && Date.now() - cached.timestamp < RESPONSE_CACHE_TTL_MS) {
         return NextResponse.json(cached.data, {
           headers: {
-            'Cache-Control': cacheControlHeader,
+            'Cache-Control': 'no-store',
           },
         });
       }
@@ -229,7 +272,7 @@ export async function getSubstitutionResponse(req: NextRequest) {
 
         return NextResponse.json(metaPayload, {
           headers: {
-            'Cache-Control': cacheControlHeader,
+            'Cache-Control': 'no-store',
           },
         });
       }
@@ -249,7 +292,7 @@ export async function getSubstitutionResponse(req: NextRequest) {
 
       return NextResponse.json(responsePayload, {
         headers: {
-          'Cache-Control': cacheControlHeader,
+          'Cache-Control': 'no-store',
         },
       });
     }
@@ -273,9 +316,7 @@ export async function getSubstitutionResponse(req: NextRequest) {
     const cached = responseCache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < RESPONSE_CACHE_TTL_MS) {
       return NextResponse.json(cached.data, {
-        headers: {
-          'Cache-Control': 'no-store',
-        },
+        headers: createSubstitutionHeaders(req, cached.data, cached.timestamp),
       });
     }
 
@@ -315,11 +356,12 @@ export async function getSubstitutionResponse(req: NextRequest) {
         lastUpdate: payloadData.lastUpdate ?? null,
       };
 
-      responseCache.set(cacheKey, {
-        timestamp: Date.now(),
-        data: responsePayload,
-      });
-      pruneResponseCache(Date.now());
+      const complete = payloadData.date === numeric && payloadData.importInProgress !== true;
+      const timestamp = Date.now();
+      if (complete) {
+        responseCache.set(cacheKey, { timestamp, data: responsePayload });
+        pruneResponseCache(timestamp);
+      }
 
       void captureServerEvent(
         ANALYTICS_EVENTS.API_SUBSTITUTIONS_SUCCESS,
@@ -332,9 +374,9 @@ export async function getSubstitutionResponse(req: NextRequest) {
       );
 
       return NextResponse.json(responsePayload, {
-        headers: {
-          'Cache-Control': 'no-store',
-        },
+        headers: complete
+          ? createSubstitutionHeaders(req, responsePayload, timestamp)
+          : { 'Cache-Control': 'no-store' },
       });
     }
 
