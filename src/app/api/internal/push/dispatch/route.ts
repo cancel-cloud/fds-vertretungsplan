@@ -112,6 +112,30 @@ function dispatchFailureReason(error: unknown) {
   return error.retryable ? 'network failure' : 'invalid response';
 }
 
+type DispatchResult = {
+  ok: true;
+  mode?: string;
+  skipped?: string;
+  skippedDays?: { differentDate: number; importInProgress: number };
+  users?: number;
+  usersTouched?: number;
+  notificationsSent?: number;
+  skippedUnchanged?: number;
+  skippedNoEligibleDevice?: number;
+  [key: string]: unknown;
+};
+
+// QStash does not keep successful response bodies, so each finished run logs its result.
+// Pick counts explicitly: the response also carries filters such as a user's email.
+function finishDispatch(result: DispatchResult) {
+  const { mode, skipped, skippedDays, users, usersTouched, notificationsSent = 0, skippedUnchanged, skippedNoEligibleDevice } = result;
+  console.info(
+    'Push dispatch finished:',
+    JSON.stringify({ mode, skipped, notificationsSent, usersTouched, users, skippedUnchanged, skippedNoEligibleDevice, skippedDays })
+  );
+  return NextResponse.json(result);
+}
+
 async function runDispatch(req: NextRequest) {
   const appName = getPushAppName();
   const demoMode = isDemoMode();
@@ -142,7 +166,7 @@ async function runDispatch(req: NextRequest) {
 
   const now = getZonedDate(new Date());
   if (!force && !isPushWindow(now)) {
-    return NextResponse.json({ ok: true, skipped: 'outside-window' });
+    return finishDispatch({ ok: true, skipped: 'outside-window' });
   }
 
   const users = await prisma.user.findMany({
@@ -180,7 +204,7 @@ async function runDispatch(req: NextRequest) {
 
   const skippedDays = { differentDate: 0, importInProgress: 0 };
   if (users.length === 0) {
-    return NextResponse.json({
+    return finishDispatch({
       ok: true,
       mode: forceSummaryMode ? 'forced-summary' : 'delta',
       forced: force,
@@ -216,12 +240,12 @@ async function runDispatch(req: NextRequest) {
         const importing = current.status === 'importInProgress';
         if (importing) skippedDays.importInProgress++;
         else skippedDays.differentDate++;
-        return NextResponse.json({ ok: true, skipped: importing ? 'import-in-progress' : 'no-school-today', skippedDays, notificationsSent: 0 });
+        return finishDispatch({ ok: true, skipped: importing ? 'import-in-progress' : 'no-school-today', skippedDays, notificationsSent: 0 });
       }
       const previous = await fetchUntisRows(addSchoolDays(today, -1));
       if (previous.status === 'importInProgress') {
         skippedDays.importInProgress++;
-        return NextResponse.json({ ok: true, skipped: 'import-in-progress', skippedDays, notificationsSent: 0 });
+        return finishDispatch({ ok: true, skipped: 'import-in-progress', skippedDays, notificationsSent: 0 });
       }
       includeReturnDay = previous.date === todayNumber;
       if (includeReturnDay) substitutionsByDate.set(current.date, processApiResponse(current.rows));
@@ -255,7 +279,6 @@ async function runDispatch(req: NextRequest) {
     );
   }
 
-  console.info('Push dispatch skipped days', skippedDays);
   const availableDays = (count: number) =>
     targetDays(count).flatMap((dayDate) => {
       const dateNumber = toUntisDateNumber(dayDate);
@@ -341,7 +364,7 @@ async function runDispatch(req: NextRequest) {
       }
     }
 
-    return NextResponse.json({
+    return finishDispatch({
       ok: true,
       mode: 'forced-summary',
       skippedDays,
@@ -508,7 +531,7 @@ async function runDispatch(req: NextRequest) {
     }
   });
 
-  return NextResponse.json({
+  return finishDispatch({
     ok: true,
     mode: 'delta',
     skippedDays,
