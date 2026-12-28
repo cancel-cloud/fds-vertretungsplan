@@ -223,6 +223,7 @@ describe('api/internal/push/dispatch route', () => {
 
   it.each(['', '?force=1&sendUnchanged=1'])('skips the holiday fallback in both modes %s', async (query) => {
     vi.setSystemTime(new Date('2026-12-25T18:00:00Z'));
+    const log = vi.spyOn(console, 'info');
     userFindManyMock.mockResolvedValue([createMondayOnlyUser()]);
     const { POST, upstream } = await mockDays(() =>
       Response.json({ payload: { date: 20270113, rows: [createRow('MAT', 'ABC')] } })
@@ -234,6 +235,7 @@ describe('api/internal/push/dispatch route', () => {
       skippedDays: { differentDate: 1, importInProgress: 0 },
       notificationsSent: 0,
     });
+    expect(JSON.parse(log.mock.calls[0][1])).toMatchObject({ skipped: 'no-school-today', notificationsSent: 0 });
     expectNoChanges();
   });
 
@@ -270,7 +272,9 @@ describe('api/internal/push/dispatch route', () => {
     expect(response.status).toBe(200);
     const skippedDays = { differentDate: 1, importInProgress: 1 };
     expect(await response.json()).toMatchObject({ skippedDays, notificationsSent: 1 });
-    expect(log).toHaveBeenCalledWith('Push dispatch skipped days', skippedDays);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][0]).toBe('Push dispatch finished:');
+    expect(JSON.parse(log.mock.calls[0][1])).toMatchObject({ mode: 'delta', skippedDays, notificationsSent: 1, users: 1 });
     expect(notificationStateFindManyMock.mock.calls[0][0].where.targetDate.in).toEqual([20260217]);
     expect(notificationStateDeleteManyMock).not.toHaveBeenCalled();
     expect(notificationStateUpsertMock).toHaveBeenCalledTimes(1);
@@ -281,16 +285,19 @@ describe('api/internal/push/dispatch route', () => {
   });
 
   it('summarizes only available days and skips users with no available day', async () => {
+    const log = vi.spyOn(console, 'info');
     userFindManyMock.mockResolvedValue([createMondayOnlyUser(), createUser()]);
     const { POST } = await mockDays((date) => Response.json({
       payload: { date, importInProgress: date === 20260217, rows: [createRow('MAT', 'ABC')] },
     }));
-    const response = await POST(createRequest('?force=1&sendUnchanged=1'));
+    const response = await POST(createRequest('?force=1&sendUnchanged=1&userEmail=student@example.com&userId=user-1'));
     expect(await response.json()).toMatchObject({
       skippedDays: { differentDate: 0, importInProgress: 1 },
       summaryUsersAttempted: 1,
       summaryTotalMatches: 1,
     });
+    expect(JSON.parse(log.mock.calls[0][1])).toMatchObject({ mode: 'forced-summary', notificationsSent: 1 });
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/student@example\.com|user-1/);
     expect(sendPushMessageMock).toHaveBeenCalledTimes(1);
     expect(sendPushMessageMock.mock.calls[0][1].url).toContain('date=20260218');
     expect(notificationStateFindManyMock).not.toHaveBeenCalled();
